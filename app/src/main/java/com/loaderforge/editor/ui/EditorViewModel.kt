@@ -143,11 +143,11 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         resizeImages = true
     }
 
-    fun setOverlayWatermarkColor(hex: String?) {
+    fun updateOverlayWatermarkColor(hex: String?) {
         overlayWatermarkColor = hex?.let { Utils.normalizeHex(it) }
     }
 
-    fun setOverlayExpiryColor(hex: String?) {
+    fun updateOverlayExpiryColor(hex: String?) {
         overlayExpiryColor = hex?.let { Utils.normalizeHex(it) }
     }
 

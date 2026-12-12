@@ -237,7 +237,7 @@ fun PopupScreen(vm: EditorViewModel) {
                             sub = meta.overlayWatermarkText ?: "Loader watermark",
                             currentHex = vm.overlayWatermarkColor,
                             onChange = { editOverlay = "wm" },
-                            onReset = { vm.setOverlayWatermarkColor(null) }
+                            onReset = { vm.updateOverlayWatermarkColor(null) }
                         )
                     }
                     if (meta.hasOverlayExpire) {
@@ -246,7 +246,7 @@ fun PopupScreen(vm: EditorViewModel) {
                             sub = "EXPIRE: … wali line",
                             currentHex = vm.overlayExpiryColor,
                             onChange = { editOverlay = "ex" },
-                            onReset = { vm.setOverlayExpiryColor(null) }
+                            onReset = { vm.updateOverlayExpiryColor(null) }
                         )
                     }
                     Text(
@@ -313,7 +313,7 @@ fun PopupScreen(vm: EditorViewModel) {
             initial = current ?: "#FFFFA000",
             onDismiss = { editOverlay = null },
             onSave = { hex ->
-                if (which == "wm") vm.setOverlayWatermarkColor(hex) else vm.setOverlayExpiryColor(hex)
+                if (which == "wm") vm.updateOverlayWatermarkColor(hex) else vm.updateOverlayExpiryColor(hex)
                 editOverlay = null
             }
         )
