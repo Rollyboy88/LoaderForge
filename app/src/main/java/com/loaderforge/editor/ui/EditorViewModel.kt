@@ -268,7 +268,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         message = "Background set for ${paths.size} image file(s)"
     }
 
-    fun setOutputDir(dir: String) {
+    fun updateOutputDir(dir: String) {
         val file = File(dir)
         if (!file.isDirectory) {
             message = "Folder not found: $dir"

@@ -88,7 +88,7 @@ fun BuildScreen(vm: EditorViewModel) {
             } catch (_: Throwable) {
             }
             val path = Utils.treeUriToPath(context, uri)
-            if (path != null) vm.setOutputDir(path) else vm.showMessage("Could not resolve that folder")
+            if (path != null) vm.updateOutputDir(path) else vm.showMessage("Could not resolve that folder")
         }
     }
 
@@ -124,12 +124,12 @@ fun BuildScreen(vm: EditorViewModel) {
                 ) {
                     FilterChip(
                         selected = vm.outputDir == "/storage/emulated/0/MT2/apks",
-                        onClick = { vm.setOutputDir("/storage/emulated/0/MT2/apks") },
+                        onClick = { vm.updateOutputDir("/storage/emulated/0/MT2/apks") },
                         label = { Text("MT2/apks") }
                     )
                     FilterChip(
                         selected = vm.outputDir == "/storage/emulated/0/Download",
-                        onClick = { vm.setOutputDir("/storage/emulated/0/Download") },
+                        onClick = { vm.updateOutputDir("/storage/emulated/0/Download") },
                         label = { Text("Download") }
                     )
                     FilterChip(
