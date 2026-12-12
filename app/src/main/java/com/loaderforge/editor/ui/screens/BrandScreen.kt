@@ -245,6 +245,36 @@ fun BrandScreen(vm: EditorViewModel) {
                 ) { Text("Choose song") }
             }
         }
+
+        SectionTitle("GET KEY button", "Login button ke neeche patla button — Telegram channel khulega")
+        Panel {
+            OutlinedTextField(
+                value = vm.getKeyLabel,
+                onValueChange = { vm.getKeyLabel = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Button text") },
+                singleLine = true
+            )
+            OutlinedTextField(
+                value = vm.telegramLink,
+                onValueChange = { vm.telegramLink = it },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp),
+                label = { Text("Telegram channel link") },
+                placeholder = { Text("https://t.me/yourchannel") },
+                singleLine = true
+            )
+            Text(
+                "Link bhara hai to hi button banega. Button patla rahega (40dp) — LOGIN button se chhota.",
+                modifier = Modifier.padding(top = 6.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (vm.telegramLink.isNotBlank()) {
+                TextButton(onClick = { vm.telegramLink = "" }) { Text("Remove GET KEY button") }
+            }
+        }
     }
 }
 

@@ -312,6 +312,173 @@ class ApkBuilder(private val context: Context) {
     return-void
 .end method
 """
+
+        const val GETKEY_HELPER_SMALI = """
+.class public Lcom/loaderforge/music/GetKeyHelper;
+.super Ljava/lang/Object;
+.source "LoaderForge"
+
+# direct methods
+.method public static install(Landroid/app/Activity;Ljava/lang/String;)V
+    .locals 3
+
+    :try_start_0
+    invoke-virtual {p0}, Landroid/app/Activity;->getWindow()Landroid/view/Window;
+
+    move-result-object v0
+
+    invoke-virtual {v0}, Landroid/view/Window;->getDecorView()Landroid/view/View;
+
+    move-result-object v0
+
+    const-string v1, "loaderforge_get_key"
+
+    invoke-static {v0, v1}, Lcom/loaderforge/music/GetKeyHelper;->find(Landroid/view/View;Ljava/lang/String;)Landroid/view/View;
+
+    move-result-object v0
+
+    if-eqz v0, :cond_done
+
+    new-instance v1, Lcom/loaderforge/music/GetKeyHelper__DLR__1;
+
+    invoke-direct {v1, p0, p1}, Lcom/loaderforge/music/GetKeyHelper__DLR__1;-><init>(Landroid/app/Activity;Ljava/lang/String;)V
+
+    invoke-virtual {v0, v1}, Landroid/view/View;->setOnClickListener(Landroid/view/View__DLR__OnClickListener;)V
+
+    :cond_done
+    :try_end_0
+    .catchall {:try_start_0 .. :try_end_0} :catch_0
+
+    return-void
+
+    :catch_0
+    move-exception v0
+
+    return-void
+.end method
+
+.method private static find(Landroid/view/View;Ljava/lang/String;)Landroid/view/View;
+    .locals 5
+
+    invoke-virtual {p0}, Landroid/view/View;->getTag()Ljava/lang/Object;
+
+    move-result-object v0
+
+    if-eqz v0, :cond_check_children
+
+    invoke-virtual {v0, p1}, Ljava/lang/Object;->equals(Ljava/lang/Object;)Z
+
+    move-result v0
+
+    if-nez v0, :cond_found
+
+    :cond_check_children
+    instance-of v0, p0, Landroid/view/ViewGroup;
+
+    if-eqz v0, :cond_none
+
+    move-object v0, p0
+
+    check-cast v0, Landroid/view/ViewGroup;
+
+    const/4 v1, 0x0
+
+    :loop_start
+    invoke-virtual {v0}, Landroid/view/ViewGroup;->getChildCount()I
+
+    move-result v2
+
+    if-lt v1, v2, :cond_loop_body
+
+    goto :cond_none
+
+    :cond_loop_body
+    invoke-virtual {v0, v1}, Landroid/view/ViewGroup;->getChildAt(I)Landroid/view/View;
+
+    move-result-object v2
+
+    invoke-static {v2, p1}, Lcom/loaderforge/music/GetKeyHelper;->find(Landroid/view/View;Ljava/lang/String;)Landroid/view/View;
+
+    move-result-object v2
+
+    if-eqz v2, :cond_next_child
+
+    return-object v2
+
+    :cond_next_child
+    add-int/lit8 v1, v1, 0x1
+
+    goto :loop_start
+
+    :cond_found
+    return-object p0
+
+    :cond_none
+    const/4 v0, 0x0
+
+    return-object v0
+.end method
+"""
+
+        const val GETKEY_HELPER_INNER_SMALI = """
+.class public Lcom/loaderforge/music/GetKeyHelper__DLR__1;
+.super Ljava/lang/Object;
+.source "LoaderForge"
+
+.implements Landroid/view/View__DLR__OnClickListener;
+
+# instance fields
+.field private final act:Landroid/app/Activity;
+.field private final url:Ljava/lang/String;
+
+# direct methods
+.method public constructor <init>(Landroid/app/Activity;Ljava/lang/String;)V
+    .locals 0
+
+    invoke-direct {p0}, Ljava/lang/Object;-><init>()V
+
+    iput-object p1, p0, Lcom/loaderforge/music/GetKeyHelper__DLR__1;->act:Landroid/app/Activity;
+
+    iput-object p2, p0, Lcom/loaderforge/music/GetKeyHelper__DLR__1;->url:Ljava/lang/String;
+
+    return-void
+.end method
+
+# virtual methods
+.method public onClick(Landroid/view/View;)V
+    .locals 3
+
+    :try_start_0
+    iget-object v0, p0, Lcom/loaderforge/music/GetKeyHelper__DLR__1;->url:Ljava/lang/String;
+
+    invoke-static {v0}, Landroid/net/Uri;->parse(Ljava/lang/String;)Landroid/net/Uri;
+
+    move-result-object v0
+
+    new-instance v1, Landroid/content/Intent;
+
+    const-string v2, "android.intent.action.VIEW"
+
+    invoke-direct {v1, v2, v0}, Landroid/content/Intent;-><init>(Ljava/lang/String;Landroid/net/Uri;)V
+
+    const/high16 v0, 0x10000000
+
+    invoke-virtual {v1, v0}, Landroid/content/Intent;->addFlags(I)Landroid/content/Intent;
+
+    iget-object v0, p0, Lcom/loaderforge/music/GetKeyHelper__DLR__1;->act:Landroid/app/Activity;
+
+    invoke-virtual {v0, v1}, Landroid/app/Activity;->startActivity(Landroid/content/Intent;)V
+    :try_end_0
+    .catchall {:try_start_0 .. :try_end_0} :catch_0
+
+    return-void
+
+    :catch_0
+    move-exception v0
+
+    return-void
+.end method
+"""
     }
 
     fun build(
@@ -382,6 +549,11 @@ class ApkBuilder(private val context: Context) {
             onProgress(0.24f, "Editing layouts and XML")
             applyXmlChanges(module, pkg, request, effectiveReplacements, warnings)
 
+            onProgress(0.30f, "Adding GET KEY button")
+            if (!request.telegramLink.isNullOrBlank()) {
+                applyGetKeyButton(module, table, pkg, request, warnings)
+            }
+
             onProgress(0.42f, "Replacing images and fonts")
             applyFileReplacements(module, request.imageReplacements, request.fontReplacements, request.resizeImages, warnings)
 
@@ -393,6 +565,11 @@ class ApkBuilder(private val context: Context) {
 
             onProgress(0.67f, "Adding background song")
             applyBackgroundSong(module, manifest, oldPackage, request, workspace, onLog, warnings)
+
+            onProgress(0.69f, "Wiring GET KEY button")
+            if (!request.telegramLink.isNullOrBlank()) {
+                applyGetKeyHook(module, manifest, oldPackage, request, workspace, onLog, warnings)
+            }
 
             onProgress(0.68f, "Patching native libraries")
             applyNativeReplacements(module, effectiveReplacements, warnings, onLog)
@@ -1602,6 +1779,348 @@ class ApkBuilder(private val context: Context) {
             .replace("__DLR__", dollar)
             .replace("MusicHelper__INNER__", "MusicHelper" + dollar + "1")
         File(dir, "MusicHelper" + dollar + "1.smali").writeText(inner)
+    }
+
+    private fun applyGetKeyButton(
+        module: ApkModule,
+        table: com.reandroid.arsc.chunk.TableBlock,
+        pkg: PackageBlock,
+        request: BuildRequest,
+        warnings: MutableList<String>
+    ) {
+        val label = request.getKeyLabel?.trim()?.takeIf { it.isNotEmpty() } ?: "GET KEY"
+        val scale = if (request.uiScale != 1f) request.uiScale else 1f
+        for (resFile in module.listResFiles()) {
+            val path = resFile.filePath ?: continue
+            if (!path.startsWith("res/layout") || !path.endsWith(".xml")) continue
+            if (!resFile.isBinaryXml) continue
+            var doc: com.reandroid.arsc.chunk.xml.ResXmlDocument? = null
+            try {
+                doc = resFile.readAsXmlDocument() ?: continue
+                doc.setPackageBlock(pkg)
+                val root = doc.documentElement ?: continue
+                var found: Pair<ResXmlElement, ResXmlElement>? = null
+                fun walk(element: ResXmlElement, parent: ResXmlElement?) {
+                    if (found != null) return
+                    val simple = (element.name ?: "").substringAfterLast('.')
+                    if (simple.equals("Button", ignoreCase = true) && parent != null &&
+                        isLoginButton(element, table, pkg)
+                    ) {
+                        found = element to parent
+                        return
+                    }
+                    val children = element.iterator()
+                    while (children.hasNext()) {
+                        val node = children.next()
+                        if (node is ResXmlElement) walk(node, element)
+                        if (found != null) return
+                    }
+                }
+                walk(root, null)
+                val hit = found ?: continue
+                val (loginBtn, parent) = hit
+                val pos = parent.indexOf(loginBtn)
+                if (pos < 0) continue
+                val btn = parent.newElementAt(pos + 1, "Button")
+                fun copyAttr(name: String, resId: Int) {
+                    val src = loginBtn.attributes.asSequence()
+                        .firstOrNull { it.name?.equals(name, ignoreCase = true) == true } ?: return
+                    try {
+                        val type = src.dataType
+                        val data = src.data
+                        if (type != null) {
+                            btn.getOrCreateAndroidAttribute(name, resId).setTypeAndData(type, data)
+                        }
+                    } catch (_: Throwable) {
+                    }
+                }
+                copyAttr("textColor", 0x01010098)
+                copyAttr("background", 0x010100d4)
+                btn.getOrCreateAndroidAttribute("layout_width", 0x010100f4)
+                    .setTypeAndData(DataType.DEC, -1)
+                btn.getOrCreateAndroidAttribute("layout_height", 0x010100f5)
+                    .setTypeAndData(DataType.DIMENSION, Utils.encodeDimension(40f * scale, Utils.UNIT_DIP))
+                btn.getOrCreateAndroidAttribute("layout_marginTop", 0x010100f8)
+                    .setTypeAndData(DataType.DIMENSION, Utils.encodeDimension(10f * scale, Utils.UNIT_DIP))
+                btn.getOrCreateAndroidAttribute("textSize", 0x01010095)
+                    .setTypeAndData(DataType.DIMENSION, Utils.encodeDimension(14f * scale, Utils.UNIT_SP))
+                btn.getOrCreateAndroidAttribute("gravity", 0x010100af)
+                    .setTypeAndData(DataType.DEC, 17)
+                val style = if (request.textStyle in 0..3) request.textStyle else 1
+                btn.getOrCreateAndroidAttribute("textStyle", 0x01010097)
+                    .setTypeAndData(DataType.DEC, style)
+                btn.getOrCreateAndroidAttribute("text", 0x0101014f).setDataAsString(label)
+                btn.getOrCreateAndroidAttribute("tag", 0x010100d1)
+                    .setDataAsString("loaderforge_get_key")
+                doc.refreshFull()
+                val bytes = ByteArrayOutputStream()
+                doc.writeBytes(bytes)
+                val oldSource = module.getZipEntryMap().getInputSource(path)
+                val source = ByteInputSource(bytes.toByteArray(), path)
+                if (oldSource != null) source.copyAttributes(oldSource)
+                module.add(source)
+                return
+            } catch (e: Throwable) {
+                warnings.add("GET KEY button could not be added to $path: ${e.message}")
+                return
+            }
+        }
+        warnings.add("GET KEY button: LOGIN button not found in any layout")
+    }
+
+    private fun isLoginButton(
+        element: ResXmlElement,
+        table: com.reandroid.arsc.chunk.TableBlock,
+        pkg: PackageBlock
+    ): Boolean {
+        var idAttr: ResXmlAttribute? = null
+        var textAttr: ResXmlAttribute? = null
+        val attrs = element.attributes
+        while (attrs.hasNext()) {
+            val a = attrs.next() ?: continue
+            when (a.name?.lowercase(Locale.US)) {
+                "id" -> idAttr = a
+                "text" -> textAttr = a
+            }
+        }
+        try {
+            val ia = idAttr
+            if (ia != null && ia.dataType == DataType.REFERENCE) {
+                val entry = table.getResource(ia.data)
+                if (entry?.name?.equals("login", ignoreCase = true) == true) return true
+            }
+        } catch (_: Throwable) {
+        }
+        try {
+            val ta = textAttr ?: return false
+            return when (ta.dataType) {
+                DataType.STRING -> ta.valueString?.equals("LOGIN", ignoreCase = true) == true
+                DataType.REFERENCE -> {
+                    val entry = table.getResource(ta.data)
+                    val resName = entry?.name
+                    val value = resName?.let { rn ->
+                        try {
+                            pkg.getResource("string", rn)?.get()?.dataAsString
+                        } catch (_: Throwable) {
+                            null
+                        }
+                    }
+                    value?.equals("LOGIN", ignoreCase = true) == true ||
+                        resName?.equals("login", ignoreCase = true) == true
+                }
+                else -> false
+            }
+        } catch (_: Throwable) {
+            return false
+        }
+    }
+
+    private fun applyGetKeyHook(
+        module: ApkModule,
+        manifest: AndroidManifestBlock,
+        oldPackage: String,
+        request: BuildRequest,
+        workspace: File,
+        onLog: (String) -> Unit,
+        warnings: MutableList<String>
+    ) {
+        val rawLink = request.telegramLink?.trim().orEmpty()
+        if (rawLink.isEmpty()) return
+        val url = if (rawLink.contains("://")) rawLink else "https://$rawLink"
+        val activityClass = findLauncherActivity(manifest) ?: "com.gLoader.LoginActivity"
+        val relPath = activityClass.replace('.', '/')
+        val marker = "L$relPath;"
+        val sources = module.getInputSources().filter {
+            Regex("classes\\d*\\.dex").matches(it.alias)
+        }
+        var patchedAny = false
+        val root = File(workspace, "getkey")
+        root.mkdirs()
+        for (source in sources) {
+            if (patchedAny) break
+            val name = source.alias
+            val bytes = try {
+                source.openStream().use { it.readBytes() }
+            } catch (_: Throwable) {
+                continue
+            }
+            if (!containsBytes(bytes, marker.toByteArray(Charsets.UTF_8))) continue
+            val dexFile = File(root, name.replace('/', '_'))
+            dexFile.writeBytes(bytes)
+            val smaliDir = File(root, "smali_${name.replace('/', '_')}")
+            Utils.deleteRecursively(smaliDir)
+            smaliDir.mkdirs()
+            val api = dexApiLevel(bytes)
+            try {
+                val dex = DexFileFactory.loadDexFile(dexFile, Opcodes.getDefault())
+                val options = BaksmaliOptions().apply {
+                    this.apiLevel = api
+                    this.debugInfo = true
+                    this.parameterRegisters = true
+                    this.localsDirective = true
+                    this.sequentialLabels = true
+                }
+                val ok = Baksmali.disassembleDexFile(dex, smaliDir, 2, options)
+                if (!ok) throw IllegalStateException("baksmali failed")
+                val actSmali = findSmaliFile(smaliDir, relPath)
+                    ?: throw IllegalStateException("Activity smali not found: $relPath")
+                if (!patchLoginOnCreate(actSmali, url)) {
+                    throw IllegalStateException("Could not patch $activityClass onCreate")
+                }
+                writeGetKeyHelperFiles(smaliDir)
+                val outDex = File(root, "out_${name.replace('/', '_')}")
+                val smaliOptions = SmaliOptions().apply {
+                    outputDexFile = outDex.absolutePath
+                    apiLevel = api
+                    jobs = 2
+                    verboseErrors = true
+                }
+                val assembled = Smali.assemble(smaliOptions, smaliDir.absolutePath)
+                if (!assembled || !outDex.isFile || outDex.length() < 64) {
+                    throw IllegalStateException("smali failed")
+                }
+                val out = ByteInputSource(outDex.readBytes(), name)
+                out.copyAttributes(source)
+                module.add(out)
+                outDex.delete()
+                patchedAny = true
+                onLog("$name: GET KEY click hook added ($activityClass)")
+            } catch (e: Throwable) {
+                warnings.add("GET KEY hook failed in $name: ${e.message}")
+            } finally {
+                Utils.deleteRecursively(smaliDir)
+                dexFile.delete()
+            }
+        }
+        if (!patchedAny) {
+            warnings.add("GET KEY button click could not be wired (activity patch failed)")
+        }
+    }
+
+    private fun findLauncherActivity(manifest: AndroidManifestBlock): String? {
+        val root = try {
+            manifest.documentElement
+        } catch (_: Throwable) {
+            null
+        } ?: return null
+        var result: String? = null
+        fun walk(element: ResXmlElement) {
+            if (result != null) return
+            val tag = (element.name ?: "").substringAfterLast('.').lowercase(Locale.US)
+            if (tag == "activity" || tag == "activity-alias") {
+                var hasMain = false
+                var hasLauncher = false
+                var actName: String? = null
+                val attrs = element.attributes
+                while (attrs.hasNext()) {
+                    val a = attrs.next() ?: continue
+                    if (a.name?.equals("name", ignoreCase = true) == true) {
+                        actName = a.valueString
+                    }
+                }
+                val children = element.iterator()
+                while (children.hasNext()) {
+                    val node = children.next() as? ResXmlElement ?: continue
+                    val ctag = (node.name ?: "").substringAfterLast('.').lowercase(Locale.US)
+                    if (ctag == "intent-filter") {
+                        val sub = node.iterator()
+                        while (sub.hasNext()) {
+                            val s = sub.next() as? ResXmlElement ?: continue
+                            val stag = (s.name ?: "").substringAfterLast('.').lowercase(Locale.US)
+                            val sattrs = s.attributes
+                            while (sattrs.hasNext()) {
+                                val sa = sattrs.next() ?: continue
+                                if (sa.name?.equals("name", ignoreCase = true) != true) continue
+                                if (stag == "action" && sa.valueString == "android.intent.action.MAIN") hasMain = true
+                                if (stag == "category" && sa.valueString == "android.intent.category.LAUNCHER") hasLauncher = true
+                            }
+                        }
+                    }
+                }
+                if (hasMain && hasLauncher && !actName.isNullOrBlank()) {
+                    result = actName
+                    return
+                }
+            }
+            val children = element.iterator()
+            while (children.hasNext()) {
+                val node = children.next()
+                if (node is ResXmlElement) walk(node)
+                if (result != null) return
+            }
+        }
+        walk(root)
+        return result
+    }
+
+    private fun patchLoginOnCreate(file: File, url: String): Boolean {
+        val text = String(Files.readAllBytes(file.toPath()), Charsets.UTF_8)
+        val lines = text.split("\n").toMutableList()
+        var start = -1
+        var end = -1
+        var regs = -1
+        var isLocals = false
+        for (i in lines.indices) {
+            val t = lines[i].trim()
+            if (start < 0 && t.startsWith(".method") && t.contains("onCreate(")) {
+                start = i
+                continue
+            }
+            if (start >= 0) {
+                if (regs < 0) {
+                    val m = Regex("""^\.(locals|registers)\s+(\d+)""").find(t)
+                    if (m != null) {
+                        isLocals = m.groupValues[1] == "locals"
+                        regs = m.groupValues[2].toIntOrNull() ?: -1
+                    }
+                }
+                if (t.startsWith(".end method")) {
+                    end = i
+                    break
+                }
+            }
+        }
+        if (start < 0 || end < 0 || regs < 2) return false
+        var lastReturn = -1
+        for (i in end - 1 downTo start) {
+            if (lines[i].trim() == "return-void") {
+                lastReturn = i
+                break
+            }
+        }
+        if (lastReturn < 0) return false
+        val aReg: Int
+        val bReg: Int
+        if (isLocals) {
+            if (regs < 2) return false
+            aReg = regs - 2
+            bReg = regs - 1
+        } else {
+            if (regs < 4) return false
+            aReg = regs - 4
+            bReg = regs - 3
+        }
+        val escaped = url.replace("\\", "\\\\").replace("\"", "\\\"")
+            .replace("\n", "").replace("\r", "")
+        val indent = lines[lastReturn].takeWhile { it == ' ' || it == '\t' }
+        val insertion = listOf(
+            indent + "move-object/16 v$aReg, p0",
+            indent + "const-string v$bReg, \"$escaped\"",
+            indent + "invoke-static/range {v$aReg..v$bReg}, " +
+                "Lcom/loaderforge/music/GetKeyHelper;->install(Landroid/app/Activity;Ljava/lang/String;)V"
+        )
+        lines.addAll(lastReturn, insertion)
+        Files.write(file.toPath(), lines.joinToString("\n").toByteArray(Charsets.UTF_8))
+        return true
+    }
+
+    private fun writeGetKeyHelperFiles(smaliDir: File) {
+        val dir = File(smaliDir, "com/loaderforge/music").apply { mkdirs() }
+        val dollar = "\u0024"
+        val helper = GETKEY_HELPER_SMALI.replace("__DLR__", dollar)
+        File(dir, "GetKeyHelper.smali").writeText(helper)
+        val inner = GETKEY_HELPER_INNER_SMALI.replace("__DLR__", dollar)
+        File(dir, "GetKeyHelper" + dollar + "1.smali").writeText(inner)
     }
 
     private fun patchDexStrings(

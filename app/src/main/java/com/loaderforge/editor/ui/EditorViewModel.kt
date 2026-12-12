@@ -63,6 +63,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         private set
     var backgroundSongName by mutableStateOf<String?>(null)
         private set
+    var telegramLink by mutableStateOf("")
+    var getKeyLabel by mutableStateOf("GET KEY")
     var resizeImages by mutableStateOf(true)
     var signing by mutableStateOf(SigningOptions())
     var message by mutableStateOf<String?>(null)
@@ -151,6 +153,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         hiddenNodes = emptyList()
         backgroundSongPath = null
         backgroundSongName = null
+        telegramLink = ""
+        getKeyLabel = "GET KEY"
         resizeImages = true
     }
 
@@ -502,7 +506,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             overlayWatermarkText = current.overlayWatermarkText,
             hiddenNodes = hiddenNodes,
             removeAnimations = removeAnimations,
-            backgroundSongPath = backgroundSongPath
+            backgroundSongPath = backgroundSongPath,
+            getKeyLabel = getKeyLabel.trim().takeIf { it.isNotEmpty() },
+            telegramLink = telegramLink.trim().takeIf { it.isNotEmpty() }
         )
         buildLog.clear()
         buildLog.add("Building ${current.sourceApk.name}")

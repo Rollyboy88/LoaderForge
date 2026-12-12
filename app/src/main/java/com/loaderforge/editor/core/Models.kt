@@ -171,7 +171,9 @@ data class BuildRequest(
     val overlayWatermarkText: String? = null,
     val hiddenNodes: List<String> = emptyList(),
     val removeAnimations: Boolean = false,
-    val backgroundSongPath: String? = null
+    val backgroundSongPath: String? = null,
+    val getKeyLabel: String? = null,
+    val telegramLink: String? = null
 )
 
 sealed interface BuildState {
