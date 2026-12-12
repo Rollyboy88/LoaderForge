@@ -110,7 +110,8 @@ data class BuildRequest(
     val replacements: List<FindReplace>,
     val uiScale: Float,
     val resizeImages: Boolean,
-    val signing: SigningOptions
+    val signing: SigningOptions,
+    val textStyle: Int = -1
 )
 
 sealed interface BuildState {

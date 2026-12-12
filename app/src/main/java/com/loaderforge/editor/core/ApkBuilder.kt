@@ -256,10 +256,15 @@ class ApkBuilder(private val context: Context) {
                 fun walk(element: ResXmlElement) {
                     index++
                     val myIndex = index
+                    val tagName = element.name ?: ""
+                    var hasText = tagName.endsWith("TextView") ||
+                        tagName.endsWith("Button") ||
+                        tagName.endsWith("EditText")
                     val attrs = element.attributes
                     while (attrs.hasNext()) {
                         val attr = attrs.next() ?: continue
                         val name = attr.name ?: continue
+                        if (name == "text" || name == "hint") hasText = true
                         val key = "$path|$myIndex|${attr.nameId}|$name"
 
                         val textEdit = request.xmlTextEdits[key]
@@ -338,6 +343,18 @@ class ApkBuilder(private val context: Context) {
                                     }
                                 }
                             }
+                        }
+                    }
+                    if (hasText && request.textStyle in 0..3) {
+                        try {
+                            val styleAttr = element.getOrCreateAndroidAttribute(
+                                "textStyle",
+                                0x01010097
+                            )
+                            styleAttr.setTypeAndData(DataType.DEC, request.textStyle)
+                            modified = true
+                        } catch (e: Throwable) {
+                            warnings.add("Could not set textStyle in $path (${e.message})")
                         }
                     }
                     val children = element.iterator()

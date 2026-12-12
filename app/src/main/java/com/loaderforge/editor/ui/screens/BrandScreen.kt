@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -135,6 +136,36 @@ fun BrandScreen(vm: EditorViewModel) {
             }
             Text(
                 "Mixed sizes are preserved: dp stays dp, sp stays sp.",
+                modifier = Modifier.padding(top = 6.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        SectionTitle("Text style", "Applied to text views, buttons and input fields")
+        Panel {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf(
+                    -1 to "Keep",
+                    0 to "Normal",
+                    1 to "Bold",
+                    2 to "Italic",
+                    3 to "Bold italic"
+                ).forEach { (value, label) ->
+                    FilterChip(
+                        selected = vm.textStyle == value,
+                        onClick = { vm.textStyle = value },
+                        label = { Text(label) }
+                    )
+                }
+            }
+            Text(
+                "Custom fonts can be swapped per file in the Media tab.",
                 modifier = Modifier.padding(top = 6.dp),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant

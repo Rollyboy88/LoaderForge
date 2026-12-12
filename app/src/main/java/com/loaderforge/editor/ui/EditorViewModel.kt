@@ -37,6 +37,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     var outputDir by mutableStateOf(defaultOutputDir())
     var outputName by mutableStateOf("")
     var uiScale by mutableStateOf(1f)
+    var textStyle by mutableStateOf(-1)
     var resizeImages by mutableStateOf(true)
     var signing by mutableStateOf(SigningOptions())
     var message by mutableStateOf<String?>(null)
@@ -110,6 +111,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         fontReplacements = emptyMap()
         replacements = emptyList()
         uiScale = 1f
+        textStyle = -1
         resizeImages = true
     }
 
@@ -308,7 +310,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             replacements = replacements,
             uiScale = uiScale,
             resizeImages = resizeImages,
-            signing = signing
+            signing = signing,
+            textStyle = textStyle
         )
         buildLog.clear()
         buildLog.add("Building ${current.sourceApk.name}")
