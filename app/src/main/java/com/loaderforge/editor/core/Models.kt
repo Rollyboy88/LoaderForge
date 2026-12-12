@@ -170,7 +170,8 @@ data class BuildRequest(
     val overlayExpiryColor: String? = null,
     val overlayWatermarkText: String? = null,
     val hiddenNodes: List<String> = emptyList(),
-    val removeAnimations: Boolean = false
+    val removeAnimations: Boolean = false,
+    val backgroundSongPath: String? = null
 )
 
 sealed interface BuildState {

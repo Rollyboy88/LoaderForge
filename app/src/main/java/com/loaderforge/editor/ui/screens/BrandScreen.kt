@@ -72,6 +72,16 @@ fun BrandScreen(vm: EditorViewModel) {
             }
         }
     }
+    val songLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val file = withContext(Dispatchers.IO) { copyImport(context, uri, "song") }
+                if (file != null) vm.setBackgroundSong(file) else vm.showMessage("Could not import song")
+            }
+        }
+    }
 
     Column(
         Modifier
@@ -200,6 +210,40 @@ fun BrandScreen(vm: EditorViewModel) {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+        }
+
+        SectionTitle("Background song", "Login aur main screen par bajega, game start par band")
+        Panel {
+            if (vm.backgroundSongName != null) {
+                Text(
+                    vm.backgroundSongName ?: "",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2
+                )
+                Text(
+                    "Song loop mein bajega jab tak game launch na ho. App band/background karne par bhi ruk jayega.",
+                    modifier = Modifier.padding(top = 4.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { songLauncher.launch("audio/*") }) {
+                        Text("Change song")
+                    }
+                    TextButton(onClick = { vm.clearBackgroundSong() }) { Text("Remove song") }
+                }
+            } else {
+                Text(
+                    "Koi song select nahi hai. MP3/OGG chuno — loader mein embed ho jayega, app ke andar hi bajega.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedButton(
+                    onClick = { songLauncher.launch("audio/*") },
+                    modifier = Modifier.padding(top = 8.dp)
+                ) { Text("Choose song") }
+            }
         }
     }
 }

@@ -49,6 +49,269 @@ class ApkBuilder(private val context: Context) {
             "layout_margin", "layout_margintop", "layout_marginbottom",
             "layout_marginstart", "layout_marginend", "layout_marginleft", "layout_marginright"
         )
+
+        const val MUSIC_HELPER_SMALI = """
+.class public Lcom/loaderforge/music/MusicHelper;
+.super Ljava/lang/Object;
+.source "LoaderForge"
+
+# static fields
+.field private static app:Landroid/app/Application;
+.field private static player:Landroid/media/MediaPlayer;
+.field private static registered:Z
+.field private static started:I
+
+# direct methods
+.method public constructor <init>()V
+    .locals 0
+
+    invoke-direct {p0}, Ljava/lang/Object;-><init>()V
+
+    return-void
+.end method
+
+.method public static declared-synchronized init(Landroid/app/Application;)V
+    .locals 2
+
+    sget-boolean v0, Lcom/loaderforge/music/MusicHelper;->registered:Z
+
+    if-eqz v0, :cond_0
+
+    return-void
+
+    :cond_0
+    const/4 v0, 0x1
+
+    sput-boolean v0, Lcom/loaderforge/music/MusicHelper;->registered:Z
+
+    sput-object p0, Lcom/loaderforge/music/MusicHelper;->app:Landroid/app/Application;
+
+    new-instance v0, Lcom/loaderforge/music/MusicHelper__INNER__;
+
+    invoke-direct {v0}, Lcom/loaderforge/music/MusicHelper__INNER__;-><init>()V
+
+    invoke-virtual {p0, v0}, Landroid/app/Application;->registerActivityLifecycleCallbacks(Landroid/app/Application__DLR__ActivityLifecycleCallbacks;)V
+
+    return-void
+.end method
+
+.method static declared-synchronized onStarted()V
+    .locals 2
+
+    sget v0, Lcom/loaderforge/music/MusicHelper;->started:I
+
+    add-int/lit8 v0, v0, 0x1
+
+    sput v0, Lcom/loaderforge/music/MusicHelper;->started:I
+
+    const/4 v1, 0x1
+
+    if-eq v0, v1, :cond_0
+
+    return-void
+
+    :cond_0
+    invoke-static {}, Lcom/loaderforge/music/MusicHelper;->startMusic()V
+
+    return-void
+.end method
+
+.method static declared-synchronized onStopped()V
+    .locals 2
+
+    sget v0, Lcom/loaderforge/music/MusicHelper;->started:I
+
+    add-int/lit8 v0, v0, -0x1
+
+    if-ltz v0, :cond_0
+
+    goto :goto_0
+
+    :cond_0
+    const/4 v0, 0x0
+
+    :goto_0
+    sput v0, Lcom/loaderforge/music/MusicHelper;->started:I
+
+    if-eqz v0, :cond_1
+
+    return-void
+
+    :cond_1
+    invoke-static {}, Lcom/loaderforge/music/MusicHelper;->stopMusic()V
+
+    return-void
+.end method
+
+.method private static startMusic()V
+    .locals 4
+
+    sget-object v0, Lcom/loaderforge/music/MusicHelper;->player:Landroid/media/MediaPlayer;
+
+    if-eqz v0, :cond_0
+
+    return-void
+
+    :cond_0
+    :try_start_0
+    sget-object v0, Lcom/loaderforge/music/MusicHelper;->app:Landroid/app/Application;
+
+    invoke-virtual {v0}, Landroid/content/Context;->getAssets()Landroid/content/res/AssetManager;
+
+    move-result-object v0
+
+    const-string v1, "__ASSET__"
+
+    invoke-virtual {v0, v1}, Landroid/content/res/AssetManager;->openFd(Ljava/lang/String;)Landroid/content/res/AssetFileDescriptor;
+
+    move-result-object v0
+
+    new-instance v1, Landroid/media/MediaPlayer;
+
+    invoke-direct {v1}, Landroid/media/MediaPlayer;-><init>()V
+
+    invoke-virtual {v1, v0}, Landroid/media/MediaPlayer;->setDataSource(Landroid/content/res/AssetFileDescriptor;)V
+
+    invoke-virtual {v0}, Landroid/content/res/AssetFileDescriptor;->close()V
+
+    new-instance v2, Landroid/media/AudioAttributes__DLR__Builder;
+
+    invoke-direct {v2}, Landroid/media/AudioAttributes__DLR__Builder;-><init>()V
+
+    const/4 v3, 0x1
+
+    invoke-virtual {v2, v3}, Landroid/media/AudioAttributes__DLR__Builder;->setUsage(I)Landroid/media/AudioAttributes__DLR__Builder;
+
+    move-result-object v2
+
+    const/4 v3, 0x2
+
+    invoke-virtual {v2, v3}, Landroid/media/AudioAttributes__DLR__Builder;->setContentType(I)Landroid/media/AudioAttributes__DLR__Builder;
+
+    move-result-object v2
+
+    invoke-virtual {v2}, Landroid/media/AudioAttributes__DLR__Builder;->build()Landroid/media/AudioAttributes;
+
+    move-result-object v2
+
+    invoke-virtual {v1, v2}, Landroid/media/MediaPlayer;->setAudioAttributes(Landroid/media/AudioAttributes;)V
+
+    const/4 v2, 0x1
+
+    invoke-virtual {v1, v2}, Landroid/media/MediaPlayer;->setLooping(Z)V
+
+    invoke-virtual {v1}, Landroid/media/MediaPlayer;->prepare()V
+
+    sput-object v1, Lcom/loaderforge/music/MusicHelper;->player:Landroid/media/MediaPlayer;
+
+    invoke-virtual {v1}, Landroid/media/MediaPlayer;->start()V
+    :try_end_0
+    .catchall {:try_start_0 .. :try_end_0} :catch_0
+
+    return-void
+
+    :catch_0
+    move-exception v0
+
+    const/4 v0, 0x0
+
+    sput-object v0, Lcom/loaderforge/music/MusicHelper;->player:Landroid/media/MediaPlayer;
+
+    return-void
+.end method
+
+.method private static stopMusic()V
+    .locals 2
+
+    sget-object v0, Lcom/loaderforge/music/MusicHelper;->player:Landroid/media/MediaPlayer;
+
+    if-eqz v0, :goto_return
+
+    :try_start_0
+    invoke-virtual {v0}, Landroid/media/MediaPlayer;->stop()V
+
+    invoke-virtual {v0}, Landroid/media/MediaPlayer;->release()V
+    :try_end_0
+    .catchall {:try_start_0 .. :try_end_0} :catch_0
+
+    goto :goto_null
+
+    :catch_0
+    move-exception v1
+
+    :goto_null
+    const/4 v0, 0x0
+
+    sput-object v0, Lcom/loaderforge/music/MusicHelper;->player:Landroid/media/MediaPlayer;
+
+    :goto_return
+    return-void
+.end method
+"""
+
+        const val MUSIC_HELPER_INNER_SMALI = """
+.class public Lcom/loaderforge/music/MusicHelper__INNER__;
+.super Ljava/lang/Object;
+.source "LoaderForge"
+
+.implements Landroid/app/Application__DLR__ActivityLifecycleCallbacks;
+
+# direct methods
+.method public constructor <init>()V
+    .locals 0
+
+    invoke-direct {p0}, Ljava/lang/Object;-><init>()V
+
+    return-void
+.end method
+
+# virtual methods
+.method public onActivityCreated(Landroid/app/Activity;Landroid/os/Bundle;)V
+    .locals 0
+
+    return-void
+.end method
+
+.method public onActivityDestroyed(Landroid/app/Activity;)V
+    .locals 0
+
+    return-void
+.end method
+
+.method public onActivityPaused(Landroid/app/Activity;)V
+    .locals 0
+
+    return-void
+.end method
+
+.method public onActivityResumed(Landroid/app/Activity;)V
+    .locals 0
+
+    return-void
+.end method
+
+.method public onActivitySaveInstanceState(Landroid/app/Activity;Landroid/os/Bundle;)V
+    .locals 0
+
+    return-void
+.end method
+
+.method public onActivityStarted(Landroid/app/Activity;)V
+    .locals 0
+
+    invoke-static {}, Lcom/loaderforge/music/MusicHelper;->onStarted()V
+
+    return-void
+.end method
+
+.method public onActivityStopped(Landroid/app/Activity;)V
+    .locals 0
+
+    invoke-static {}, Lcom/loaderforge/music/MusicHelper;->onStopped()V
+
+    return-void
+.end method
+"""
     }
 
     fun build(
@@ -127,6 +390,9 @@ class ApkBuilder(private val context: Context) {
 
             onProgress(0.64f, "Patching overlay colours")
             applyOverlayColors(module, request, workspace, onLog, warnings)
+
+            onProgress(0.67f, "Adding background song")
+            applyBackgroundSong(module, manifest, oldPackage, request, workspace, onLog, warnings)
 
             onProgress(0.68f, "Patching native libraries")
             applyNativeReplacements(module, effectiveReplacements, warnings, onLog)
@@ -1126,6 +1392,216 @@ class ApkBuilder(private val context: Context) {
                 }
         }
         return wmHits to exHits
+    }
+
+    private fun applyBackgroundSong(
+        module: ApkModule,
+        manifest: AndroidManifestBlock,
+        oldPackage: String,
+        request: BuildRequest,
+        workspace: File,
+        onLog: (String) -> Unit,
+        warnings: MutableList<String>
+    ) {
+        val songPath = request.backgroundSongPath ?: return
+        val songFile = File(songPath)
+        if (!songFile.isFile) {
+            warnings.add("Background song file missing: $songPath")
+            return
+        }
+        val ext = songFile.extension.lowercase(Locale.US)
+            .takeIf { it in setOf("mp3", "ogg", "oga", "wav", "m4a") } ?: "mp3"
+        val assetName = "loaderforge_song.$ext"
+        val assetPath = "assets/$assetName"
+        val songBytes = try {
+            songFile.readBytes()
+        } catch (e: Throwable) {
+            warnings.add("Could not read song file: ${e.message}")
+            return
+        }
+        val assetSource = ByteInputSource(songBytes, assetPath)
+        assetSource.setUncompressed(true)
+        try {
+            module.getUncompressedFiles().addPath(assetPath)
+        } catch (_: Throwable) {
+        }
+        module.add(assetSource)
+
+        val appClassRaw = try {
+            manifest.applicationClassName
+        } catch (_: Throwable) {
+            null
+        }
+        if (appClassRaw.isNullOrBlank()) {
+            module.getZipEntryMap().remove(assetPath)
+            warnings.add("Background song: no Application class in manifest, song skipped")
+            return
+        }
+        val appClass = when {
+            appClassRaw.startsWith(".") -> oldPackage + appClassRaw
+            !appClassRaw.contains('.') -> "$oldPackage.$appClassRaw"
+            else -> appClassRaw
+        }
+        val relPath = appClass.replace('.', '/')
+        val marker = "L$relPath;"
+        val sources = module.getInputSources().filter {
+            Regex("classes\\d*\\.dex").matches(it.alias)
+        }
+        var patchedAny = false
+        val songRoot = File(workspace, "song")
+        songRoot.mkdirs()
+        for (source in sources) {
+            if (patchedAny) break
+            val name = source.alias
+            val bytes = try {
+                source.openStream().use { it.readBytes() }
+            } catch (_: Throwable) {
+                continue
+            }
+            if (!containsBytes(bytes, marker.toByteArray(Charsets.UTF_8))) continue
+            val dexFile = File(songRoot, name.replace('/', '_'))
+            dexFile.writeBytes(bytes)
+            val smaliDir = File(songRoot, "smali_${name.replace('/', '_')}")
+            Utils.deleteRecursively(smaliDir)
+            smaliDir.mkdirs()
+            val api = dexApiLevel(bytes)
+            try {
+                val dex = DexFileFactory.loadDexFile(dexFile, Opcodes.getDefault())
+                val options = BaksmaliOptions().apply {
+                    this.apiLevel = api
+                    this.debugInfo = true
+                    this.parameterRegisters = true
+                    this.localsDirective = true
+                    this.sequentialLabels = true
+                }
+                val ok = Baksmali.disassembleDexFile(dex, smaliDir, 2, options)
+                if (!ok) throw IllegalStateException("baksmali failed")
+                val appSmali = findSmaliFile(smaliDir, relPath)
+                    ?: throw IllegalStateException("Application smali not found: $relPath")
+                if (!patchApplicationSmali(appSmali)) {
+                    throw IllegalStateException("Could not patch $appClass onCreate")
+                }
+                writeMusicHelperFiles(smaliDir, assetName)
+                val outDex = File(songRoot, "out_${name.replace('/', '_')}")
+                val smaliOptions = SmaliOptions().apply {
+                    outputDexFile = outDex.absolutePath
+                    apiLevel = api
+                    jobs = 2
+                    verboseErrors = true
+                }
+                val assembled = Smali.assemble(smaliOptions, smaliDir.absolutePath)
+                if (!assembled || !outDex.isFile || outDex.length() < 64) {
+                    throw IllegalStateException("smali failed")
+                }
+                val out = ByteInputSource(outDex.readBytes(), name)
+                out.copyAttributes(source)
+                module.add(out)
+                outDex.delete()
+                patchedAny = true
+                onLog("$name: background song hook added ($assetName)")
+            } catch (e: Throwable) {
+                warnings.add("Background song patch failed in $name: ${e.message}")
+            } finally {
+                Utils.deleteRecursively(smaliDir)
+                dexFile.delete()
+            }
+        }
+        if (!patchedAny) {
+            try {
+                module.getZipEntryMap().remove(assetPath)
+            } catch (_: Throwable) {
+            }
+            warnings.add("Background song could not be added (Application class patch failed)")
+        }
+    }
+
+    private fun findSmaliFile(root: File, relPath: String): File? {
+        val target = "$relPath.smali"
+        var found: File? = null
+        Files.walk(root.toPath()).use { stream ->
+            stream.filter { Files.isRegularFile(it) }.forEach { path ->
+                if (found == null && path.toString().replace('\\', '/').endsWith(target)) {
+                    found = path.toFile()
+                }
+            }
+        }
+        return found
+    }
+
+    private fun patchApplicationSmali(file: File): Boolean {
+        val text = String(Files.readAllBytes(file.toPath()), Charsets.UTF_8)
+        val lines = text.split("\n").toMutableList()
+        val hook = "Lcom/loaderforge/music/MusicHelper;->init(Landroid/app/Application;)V"
+        var methodStart = -1
+        var methodEnd = -1
+        for (i in lines.indices) {
+            val t = lines[i].trim()
+            if (methodStart < 0 && t.startsWith(".method") && t.contains("onCreate()V")) {
+                methodStart = i
+            } else if (methodStart >= 0 && t.startsWith(".end method")) {
+                methodEnd = i
+                break
+            }
+        }
+        if (methodStart >= 0) {
+            val end = if (methodEnd >= 0) methodEnd else lines.size
+            val superRegex = Regex("""invoke-super \{(\w+)\}, Landroid/app/Application;->onCreate\(\)V""")
+            for (i in methodStart until end) {
+                val m = superRegex.find(lines[i])
+                if (m != null) {
+                    val indent = lines[i].takeWhile { it == ' ' || it == '\t' }
+                    lines.add(i + 1, indent + "invoke-static {" + m.groupValues[1] + "}, " + hook)
+                    Files.write(file.toPath(), lines.joinToString("\n").toByteArray(Charsets.UTF_8))
+                    return true
+                }
+            }
+            for (i in methodStart until end) {
+                if (lines[i].trim().startsWith(".locals") || lines[i].trim().startsWith(".registers")) {
+                    val indent = lines[i].takeWhile { it == ' ' || it == '\t' }
+                    lines.add(i + 1, indent + "invoke-static {p0}, " + hook)
+                    Files.write(file.toPath(), lines.joinToString("\n").toByteArray(Charsets.UTF_8))
+                    return true
+                }
+            }
+            return false
+        }
+        // No onCreate override: append one before .end class.
+        val newMethod = listOf(
+            ".method public onCreate()V",
+            "    .locals 1",
+            "",
+            "    invoke-super {p0}, Landroid/app/Application;->onCreate()V",
+            "",
+            "    invoke-static {p0}, $hook",
+            "",
+            "    return-void",
+            ".end method",
+            ""
+        )
+        var insertAt = lines.size
+        for (i in lines.indices.reversed()) {
+            if (lines[i].trim().startsWith(".end class")) {
+                insertAt = i
+                break
+            }
+        }
+        lines.addAll(insertAt, newMethod)
+        Files.write(file.toPath(), lines.joinToString("\n").toByteArray(Charsets.UTF_8))
+        return true
+    }
+
+    private fun writeMusicHelperFiles(smaliDir: File, assetName: String) {
+        val dir = File(smaliDir, "com/loaderforge/music").apply { mkdirs() }
+        val dollar = "\u0024"
+        val helper = MUSIC_HELPER_SMALI
+            .replace("__ASSET__", assetName)
+            .replace("__DLR__", dollar)
+            .replace("MusicHelper__INNER__", "MusicHelper" + dollar + "1")
+        File(dir, "MusicHelper.smali").writeText(helper)
+        val inner = MUSIC_HELPER_INNER_SMALI
+            .replace("__DLR__", dollar)
+            .replace("MusicHelper__INNER__", "MusicHelper" + dollar + "1")
+        File(dir, "MusicHelper" + dollar + "1.smali").writeText(inner)
     }
 
     private fun patchDexStrings(

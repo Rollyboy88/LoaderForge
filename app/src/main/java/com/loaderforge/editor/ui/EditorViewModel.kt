@@ -59,6 +59,10 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     var removeAnimations by mutableStateOf(false)
     var hiddenNodes by mutableStateOf<List<String>>(emptyList())
         private set
+    var backgroundSongPath by mutableStateOf<String?>(null)
+        private set
+    var backgroundSongName by mutableStateOf<String?>(null)
+        private set
     var resizeImages by mutableStateOf(true)
     var signing by mutableStateOf(SigningOptions())
     var message by mutableStateOf<String?>(null)
@@ -145,7 +149,23 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         overlayExpiryColor = null
         removeAnimations = false
         hiddenNodes = emptyList()
+        backgroundSongPath = null
+        backgroundSongName = null
         resizeImages = true
+    }
+
+    fun setBackgroundSong(file: File) {
+        if (!file.isFile) {
+            message = "Song file not found: ${file.absolutePath}"
+            return
+        }
+        backgroundSongPath = file.absolutePath
+        backgroundSongName = file.name
+    }
+
+    fun clearBackgroundSong() {
+        backgroundSongPath = null
+        backgroundSongName = null
     }
 
     fun toggleNodeHidden(key: String) {
@@ -481,7 +501,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             overlayExpiryColor = overlayExpiryColor,
             overlayWatermarkText = current.overlayWatermarkText,
             hiddenNodes = hiddenNodes,
-            removeAnimations = removeAnimations
+            removeAnimations = removeAnimations,
+            backgroundSongPath = backgroundSongPath
         )
         buildLog.clear()
         buildLog.add("Building ${current.sourceApk.name}")
