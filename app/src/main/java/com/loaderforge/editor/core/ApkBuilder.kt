@@ -1078,7 +1078,7 @@ class ApkBuilder(private val context: Context) {
                             }
                             if (!hasDraw) continue
                             val isExpiry = labels.any { it.contains("EXPIRE", ignoreCase = true) }
-                            val replacement: Pair<Int, Int>? = when {
+                            val replacement = when {
                                 isExpiry && expiryInt != null && !exDone -> {
                                     exDone = true
                                     expiryInt to 1
