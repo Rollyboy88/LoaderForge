@@ -32,6 +32,7 @@ import com.loaderforge.editor.ui.screens.LinksScreen
 import com.loaderforge.editor.ui.screens.MediaScreen
 import com.loaderforge.editor.ui.screens.OpenScreen
 import com.loaderforge.editor.ui.screens.PopupScreen
+import com.loaderforge.editor.ui.screens.PreviewScreen
 import com.loaderforge.editor.ui.screens.TextScreen
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -46,6 +47,7 @@ fun EditorScreen(vm: EditorViewModel) {
         add("Text")
         add("Colours")
         add("Media")
+        add("Preview")
         if (hasPopup) add("Popup")
         add("All")
         add("Build")
@@ -116,6 +118,7 @@ fun EditorScreen(vm: EditorViewModel) {
                     "Text" -> TextScreen(vm)
                     "Colours" -> ColorScreen(vm)
                     "Media" -> MediaScreen(vm)
+                    "Preview" -> PreviewScreen(vm)
                     "Popup" -> PopupScreen(vm)
                     "All" -> LinksScreen(vm)
                     else -> BuildScreen(vm)

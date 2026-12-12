@@ -81,7 +81,8 @@ data class ProjectMeta(
     val popupStrings: List<StringResItem> = emptyList(),
     val popupColors: List<XmlColorItem> = emptyList(),
     val popupColorNames: List<String> = emptyList(),
-    val nativeLibs: List<String> = emptyList()
+    val nativeLibs: List<String> = emptyList(),
+    val layoutNodes: List<LayoutNodeItem> = emptyList()
 )
 
 data class FindReplace(
@@ -93,6 +94,30 @@ data class FindReplace(
     val inStrings: Boolean = true,
     val inNative: Boolean = true
 )
+
+data class LayoutNodeItem(
+    val file: String,
+    val elementIndex: Int,
+    val tag: String,
+    val text: String,
+    val stringName: String?,
+    val xmlTextKey: String?,
+    val textColorHex: String?,
+    val colorName: String?,
+    val xmlColorKey: String?,
+    val backgroundHex: String?,
+    val backgroundName: String?,
+    val bgXmlColorKey: String?,
+    val textSizeSp: Float?,
+    val textStyleFlags: Int,
+    val widthDp: Float?,
+    val heightDp: Float?,
+    val marginStartDp: Float,
+    val marginTopDp: Float,
+    val imageName: String?
+) {
+    val key: String get() = "$file|$elementIndex"
+}
 
 data class AllHits(
     val query: String,
@@ -132,7 +157,10 @@ data class BuildRequest(
     val popupWidthScale: Float = 1f,
     val popupHeightScale: Float = 1f,
     val popupTextStyle: Int = -1,
-    val popupPaths: List<String> = emptyList()
+    val popupPaths: List<String> = emptyList(),
+    val nodeOffsets: Map<String, Pair<Float, Float>> = emptyMap(),
+    val nodeScales: Map<String, Float> = emptyMap(),
+    val nodeTextStyles: Map<String, Int> = emptyMap()
 )
 
 sealed interface BuildState {

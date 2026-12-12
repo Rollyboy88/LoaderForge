@@ -36,6 +36,7 @@ class ApkScanner(private val context: Context) {
         val fonts = LinkedHashMap<String, FontResItem>()
         val xmlTexts = ArrayList<XmlTextItem>()
         val xmlColors = ArrayList<XmlColorItem>()
+        val layoutNodes = ArrayList<LayoutNodeItem>()
         val allXmlPaths = LinkedHashSet<String>()
         val refStringsByFile = HashMap<String, LinkedHashSet<String>>()
         val refDrawablesByFile = HashMap<String, LinkedHashSet<String>>()
@@ -103,11 +104,18 @@ class ApkScanner(private val context: Context) {
                         index++
                         val myIndex = index
                         val tag = element.name ?: ""
+                        val elemAttrs = ArrayList<ResXmlAttribute>()
                         val attrs = element.attributes
                         while (attrs.hasNext()) {
                             val attr = attrs.next() ?: continue
+                            elemAttrs.add(attr)
                             collectXmlAttribute(path, myIndex, tag, attr, xmlTexts, xmlColors)
                             collectReference(path, attr, table, refStringsByFile, refDrawablesByFile, refColorsByFile)
+                        }
+                        if (path.startsWith("res/layout") && layoutNodes.size < 600) {
+                            collectLayoutNode(
+                                path, myIndex, tag, elemAttrs, table, strings, colors, xmlColors, layoutNodes
+                            )
                         }
                         val children = element.iterator()
                         while (children.hasNext()) {
@@ -205,7 +213,8 @@ class ApkScanner(private val context: Context) {
             popupStrings = popupStrings,
             popupColors = popupColors,
             popupColorNames = popupColorNames.toList(),
-            nativeLibs = nativeLibs.sorted()
+            nativeLibs = nativeLibs.sorted(),
+            layoutNodes = layoutNodes
         )
     }
 
@@ -267,6 +276,128 @@ class ApkScanner(private val context: Context) {
                     }
                 }
             }
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun collectLayoutNode(
+        file: String,
+        elementIndex: Int,
+        tag: String,
+        attrs: List<ResXmlAttribute>,
+        table: TableBlock,
+        strings: Map<String, StringResItem>,
+        colors: Map<String, ColorResItem>,
+        xmlColors: List<XmlColorItem>,
+        out: MutableList<LayoutNodeItem>
+    ) {
+        try {
+            val simpleTag = tag.substringAfterLast('.')
+            fun find(name: String): ResXmlAttribute? =
+                attrs.firstOrNull { it.name?.equals(name, ignoreCase = true) == true }
+
+            fun resolved(attr: ResXmlAttribute?): Triple<String?, String?, String?> {
+                // Triple(value, entryName, entryType)
+                if (attr == null) return Triple(null, null, null)
+                val type = try { attr.dataType } catch (_: Throwable) { null }
+                if (type == DataType.REFERENCE || type == DataType.DYNAMIC_REFERENCE) {
+                    val resId = try { attr.data } catch (_: Throwable) { 0 }
+                    if (resId != 0) {
+                        val entry = try { table.getResource(resId) } catch (_: Throwable) { null }
+                        val entryName = try { entry?.name } catch (_: Throwable) { null }
+                        val entryType = try { entry?.type } catch (_: Throwable) { null }
+                        val value = when (entryType) {
+                            "string" -> entryName?.let { strings[it]?.value }
+                            "color" -> entryName?.let { colors[it]?.hex }
+                            else -> entryName
+                        }
+                        return Triple(value, entryName, entryType)
+                    }
+                }
+                val value = try { attr.valueString } catch (_: Throwable) { null }
+                return Triple(value, null, null)
+            }
+
+            fun keyOf(attr: ResXmlAttribute?): String? {
+                if (attr == null) return null
+                val name = try { attr.name } catch (_: Throwable) { null } ?: return null
+                val id = try { attr.nameId } catch (_: Throwable) { 0 }
+                return "$file|$elementIndex|$id|$name"
+            }
+
+            fun dimOf(attr: ResXmlAttribute?): Float? {
+                if (attr == null) return null
+                val type = try { attr.dataType } catch (_: Throwable) { null }
+                if (type != DataType.DIMENSION) return null
+                val data = try { attr.data } catch (_: Throwable) { return null }
+                val v = Utils.dimensionValue(data)
+                return if (v.isFinite() && v > 0f) v else null
+            }
+
+            val textAttr = find("text") ?: find("hint")
+            val (textValue, stringName, _) = resolved(textAttr)
+            val srcAttr = find("src")
+            val (srcValue, srcName, srcType) = resolved(srcAttr)
+            val imageName = when {
+                srcType == "drawable" -> srcName
+                !srcValue.isNullOrBlank() && (srcValue.contains('/') || srcValue.endsWith(".png")) -> srcValue
+                else -> null
+            }
+            val interesting = simpleTag in setOf(
+                "TextView", "Button", "EditText", "CheckBox", "RadioButton", "ImageView", "SeekBar", "Switch"
+            ) || !textValue.isNullOrBlank() || imageName != null
+            if (!interesting) return
+            if (textValue.isNullOrBlank() && imageName == null &&
+                simpleTag !in setOf("Button", "ImageView", "SeekBar")
+            ) {
+                return
+            }
+
+            val textColorAttr = find("textColor")
+            val (colorHex, colorName, colorType) = resolved(textColorAttr)
+            val bgAttr = find("background")
+            val (bgValue, bgName, bgType) = resolved(bgAttr)
+            var backgroundHex: String? = if (bgType == "color") bgValue else null
+            if (backgroundHex == null && bgType == "drawable" && bgName != null) {
+                val entry = xmlColors.firstOrNull { item ->
+                    item.file.substringAfterLast('/').substringBeforeLast('.')
+                        .equals(bgName, ignoreCase = true) && item.attrName.contains("color")
+                }
+                backgroundHex = entry?.hex
+            }
+
+            val styleAttr = find("textStyle")
+            val styleFlags = try {
+                if (styleAttr != null) styleAttr.data else 0
+            } catch (_: Throwable) {
+                0
+            }
+            val marginStart = dimOf(find("layout_marginStart") ?: find("layout_marginLeft")) ?: 0f
+            val marginTop = dimOf(find("layout_marginTop")) ?: 0f
+
+            out.add(
+                LayoutNodeItem(
+                    file = file,
+                    elementIndex = elementIndex,
+                    tag = simpleTag,
+                    text = textValue ?: "",
+                    stringName = stringName,
+                    xmlTextKey = if (stringName == null) keyOf(textAttr) else null,
+                    textColorHex = colorHex?.takeIf { it.startsWith('#') },
+                    colorName = colorName,
+                    xmlColorKey = if (colorName == null) keyOf(textColorAttr) else null,
+                    backgroundHex = backgroundHex?.takeIf { it.startsWith('#') },
+                    backgroundName = bgName,
+                    bgXmlColorKey = if (bgType == "color") keyOf(bgAttr) else null,
+                    textSizeSp = dimOf(find("textSize")),
+                    textStyleFlags = styleFlags,
+                    widthDp = dimOf(find("layout_width")),
+                    heightDp = dimOf(find("layout_height")),
+                    marginStartDp = marginStart,
+                    marginTopDp = marginTop,
+                    imageName = imageName
+                )
+            )
         } catch (_: Throwable) {
         }
     }

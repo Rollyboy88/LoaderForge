@@ -46,6 +46,12 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     var newPackageName by mutableStateOf("")
     var allHits by mutableStateOf<AllHits?>(null)
         private set
+    var nodeOffsets by mutableStateOf<Map<String, Pair<Float, Float>>>(emptyMap())
+        private set
+    var nodeScales by mutableStateOf<Map<String, Float>>(emptyMap())
+        private set
+    var nodeTextStyles by mutableStateOf<Map<String, Int>>(emptyMap())
+        private set
     var resizeImages by mutableStateOf(true)
     var signing by mutableStateOf(SigningOptions())
     var message by mutableStateOf<String?>(null)
@@ -125,7 +131,31 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         popupHeightScale = 1f
         newPackageName = ""
         allHits = null
+        nodeOffsets = emptyMap()
+        nodeScales = emptyMap()
+        nodeTextStyles = emptyMap()
         resizeImages = true
+    }
+
+    fun setNodeOffset(key: String, dxDp: Float, dyDp: Float) {
+        val dx = dxDp.coerceIn(-300f, 300f)
+        val dy = dyDp.coerceIn(-300f, 300f)
+        nodeOffsets = if (dx == 0f && dy == 0f) nodeOffsets - key else nodeOffsets + (key to (dx to dy))
+    }
+
+    fun setNodeScale(key: String, scale: Float) {
+        val s = scale.coerceIn(0.3f, 3f)
+        nodeScales = if (s == 1f) nodeScales - key else nodeScales + (key to s)
+    }
+
+    fun setNodeTextStyle(key: String, style: Int) {
+        nodeTextStyles = if (style < 0) nodeTextStyles - key else nodeTextStyles + (key to style)
+    }
+
+    fun clearNodeTransforms(key: String) {
+        nodeOffsets = nodeOffsets - key
+        nodeScales = nodeScales - key
+        nodeTextStyles = nodeTextStyles - key
     }
 
     fun resetAllEdits() {
@@ -420,7 +450,10 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             popupWidthScale = popupWidthScale,
             popupHeightScale = popupHeightScale,
             popupTextStyle = popupTextStyle,
-            popupPaths = current.popupLayouts
+            popupPaths = current.popupLayouts,
+            nodeOffsets = nodeOffsets,
+            nodeScales = nodeScales,
+            nodeTextStyles = nodeTextStyles
         )
         buildLog.clear()
         buildLog.add("Building ${current.sourceApk.name}")

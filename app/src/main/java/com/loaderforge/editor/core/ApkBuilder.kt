@@ -41,6 +41,14 @@ class ApkBuilder(private val context: Context) {
 
     private companion object {
         val PACKAGE_REGEX = Regex("^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$")
+        val NODE_SCALABLE_ATTRS = setOf(
+            "textsize", "layout_width", "layout_height", "width", "height",
+            "minwidth", "minheight", "maxwidth", "maxheight",
+            "padding", "paddingstart", "paddingend", "paddingleft", "paddingright",
+            "paddingtop", "paddingbottom",
+            "layout_margin", "layout_margintop", "layout_marginbottom",
+            "layout_marginstart", "layout_marginend", "layout_marginleft", "layout_marginright"
+        )
     }
 
     fun build(
@@ -298,9 +306,11 @@ class ApkBuilder(private val context: Context) {
                     var hasText = tagName.endsWith("TextView") ||
                         tagName.endsWith("Button") ||
                         tagName.endsWith("EditText")
+                    val attrList = ArrayList<ResXmlAttribute>()
                     val attrs = element.attributes
                     while (attrs.hasNext()) {
                         val attr = attrs.next() ?: continue
+                        attrList.add(attr)
                         val name = attr.name ?: continue
                         if (name == "text" || name == "hint") hasText = true
                         val key = "$path|$myIndex|${attr.nameId}|$name"
@@ -390,11 +400,37 @@ class ApkBuilder(private val context: Context) {
                             }
                         }
                     }
-                    val effectiveStyle = if (path in popupPaths && request.popupTextStyle in 0..3) {
-                        request.popupTextStyle
-                    } else {
-                        request.textStyle
+                    // Visual editor: drag offset + zoom for this element.
+                    val nodeKey = "$path|$myIndex"
+                    val nodeScale = request.nodeScales[nodeKey]
+                    if (nodeScale != null && nodeScale != 1f) {
+                        for (a in attrList) {
+                            try {
+                                val an = (a.name ?: "").lowercase(Locale.US)
+                                if (a.dataType == DataType.DIMENSION && an in NODE_SCALABLE_ATTRS) {
+                                    val scaled = Utils.scaleDimension(a.data, nodeScale)
+                                    if (scaled != null) {
+                                        a.setTypeAndData(DataType.DIMENSION, scaled)
+                                        modified = true
+                                    }
+                                }
+                            } catch (_: Throwable) {
+                            }
+                        }
                     }
+                    val nodeOffset = request.nodeOffsets[nodeKey]
+                    if (nodeOffset != null && (nodeOffset.first != 0f || nodeOffset.second != 0f)) {
+                        if (applyNodeOffset(element, attrList, nodeOffset.first, nodeOffset.second)) {
+                            modified = true
+                        }
+                    }
+
+                    val effectiveStyle = request.nodeTextStyles[nodeKey]
+                        ?: if (path in popupPaths && request.popupTextStyle in 0..3) {
+                            request.popupTextStyle
+                        } else {
+                            request.textStyle
+                        }
                     if (hasText && effectiveStyle in 0..3) {
                         try {
                             val styleAttr = element.getOrCreateAndroidAttribute(
@@ -429,6 +465,47 @@ class ApkBuilder(private val context: Context) {
                 }
             }
         }
+    }
+
+    private fun applyNodeOffset(
+        element: ResXmlElement,
+        attrs: List<ResXmlAttribute>,
+        dxDp: Float,
+        dyDp: Float
+    ): Boolean {
+        var changed = false
+        fun shift(names: List<String>, createName: String, delta: Float) {
+            if (delta == 0f) return
+            val existing = attrs.firstOrNull { a ->
+                try {
+                    a.name?.lowercase(Locale.US) in names && a.dataType == DataType.DIMENSION
+                } catch (_: Throwable) {
+                    false
+                }
+            }
+            try {
+                if (existing != null) {
+                    val unit = Utils.dimensionUnit(existing.data)
+                    val value = Utils.dimensionValue(existing.data)
+                    val next = (value + delta).coerceAtLeast(0f)
+                    existing.setTypeAndData(
+                        DataType.DIMENSION,
+                        Utils.encodeDimension(next, unit)
+                    )
+                } else {
+                    val created = element.getOrCreateAndroidAttribute(createName, 0)
+                    created.setTypeAndData(
+                        DataType.DIMENSION,
+                        Utils.encodeDimension(delta.coerceAtLeast(0f), Utils.UNIT_DIP)
+                    )
+                }
+                changed = true
+            } catch (_: Throwable) {
+            }
+        }
+        shift(listOf("layout_marginstart", "layout_marginleft"), "layout_marginStart", dxDp)
+        shift(listOf("layout_margintop"), "layout_marginTop", dyDp)
+        return changed
     }
 
     private fun popupScaleFor(name: String, widthScale: Float, heightScale: Float): Float {
