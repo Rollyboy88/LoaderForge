@@ -871,26 +871,53 @@ class ApkBuilder(private val context: Context) {
         }
 
         private fun loadKey(options: SigningOptions): LoadedKey {
-            val storePassword = options.storePassword
-            val input: () -> java.io.InputStream = when (options.mode) {
-                KeyMode.BUILT_IN -> ({ context.assets.open("loaderforge.jks") })
+            // Built-in key always uses its own credentials. A previous
+            // "Use beat.jks" tap must not leak its alias/passwords into this mode.
+            val storePassword: String
+            val wantedAlias: String
+            val keyPassword: String
+            val input: () -> java.io.InputStream
+            when (options.mode) {
+                KeyMode.BUILT_IN -> {
+                    storePassword = "loaderforge123"
+                    wantedAlias = "loaderforge"
+                    keyPassword = "loaderforge123"
+                    input = {
+                        try {
+                            context.assets.open("loaderforge.p12")
+                        } catch (_: Throwable) {
+                            context.assets.open("loaderforge.jks")
+                        }
+                    }
+                }
                 KeyMode.CUSTOM -> {
+                    storePassword = options.storePassword
+                    wantedAlias = options.alias
+                    keyPassword = options.keyPassword.ifBlank { storePassword }
                     val file = options.customPath?.let { File(it) }
                         ?: throw IllegalArgumentException("Choose a keystore file")
                     if (!file.isFile) throw IllegalArgumentException("Keystore not found: ${file.absolutePath}")
-                    ({ FileInputStream(file) })
+                    input = { FileInputStream(file) }
                 }
             }
-            val keyStore = openKeyStore(input, storePassword.toCharArray())
-                ?: throw IllegalArgumentException("Could not open keystore (JKS/PKCS12)")
+            val bytes = try {
+                input().use { it.readBytes() }
+            } catch (e: Throwable) {
+                throw IllegalArgumentException("Could not read keystore: ${e.message}", e)
+            }
+            val errors = ArrayList<String>()
+            val keyStore = openKeyStore(bytes, storePassword.toCharArray(), errors)
+                ?: throw IllegalArgumentException(
+                    "Could not open keystore (PKCS12/JKS): ${errors.joinToString("; ")}"
+                )
 
-            val alias = options.alias.takeIf { it.isNotBlank() }
+            val alias = wantedAlias.takeIf { it.isNotBlank() }
                 ?: firstKeyAlias(keyStore)
                 ?: throw IllegalArgumentException("No private key found in keystore")
             if (!keyStore.isKeyEntry(alias)) {
                 throw IllegalArgumentException("Alias not found in keystore: $alias")
             }
-            val keyPass = options.keyPassword.ifBlank { storePassword }
+            val keyPass = keyPassword
             val key = try {
                 keyStore.getKey(alias, keyPass.toCharArray()) as? PrivateKey
             } catch (e: Throwable) {
@@ -903,17 +930,25 @@ class ApkBuilder(private val context: Context) {
             return LoadedKey(alias, key, certs)
         }
 
-        private fun openKeyStore(input: () -> java.io.InputStream, password: CharArray): KeyStore? {
-            for (type in listOf("JKS", "PKCS12")) {
+        private fun openKeyStore(
+            bytes: ByteArray,
+            password: CharArray,
+            errors: MutableList<String>
+        ): KeyStore? {
+            // Android's default keystore is PKCS12; JKS engines are not
+            // guaranteed to exist on-device. Try PKCS12 first.
+            for (type in listOf("PKCS12", "JKS")) {
                 val store = try {
                     KeyStore.getInstance(type)
-                } catch (_: Throwable) {
+                } catch (e: Throwable) {
+                    errors.add("$type unavailable (${e.message})")
                     continue
                 }
                 try {
-                    input().use { store.load(it, password) }
+                    java.io.ByteArrayInputStream(bytes).use { store.load(it, password) }
                     return store
-                } catch (_: Throwable) {
+                } catch (e: Throwable) {
+                    errors.add("$type: ${e.message ?: e.javaClass.simpleName}")
                 }
             }
             return null
