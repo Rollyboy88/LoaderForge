@@ -1,6 +1,7 @@
 package com.loaderforge.editor.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -133,6 +134,80 @@ fun PreviewScreen(vm: EditorViewModel) {
                             onClick = { selectedFile = file },
                             label = { Text(file.substringAfterLast('/').removeSuffix(".xml")) }
                         )
+                    }
+                }
+            }
+        }
+
+        item {
+            val buttons = nodes.filter { it.tag.equals("Button", ignoreCase = true) }
+            if (buttons.isNotEmpty()) {
+                SectionTitle(
+                    "Buttons — background colour",
+                    "START / LOGIN jaise buttons ke rang yahan se seedha badlo"
+                )
+                Panel {
+                    buttons.forEach { btn ->
+                        val btnText = previewText(vm, btn)
+                        Text(
+                            "$btnText · ${btn.file.substringAfterLast('/').removeSuffix(".xml")}",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(top = 4.dp)
+                        )
+                        if (btn.drawableColors.isEmpty() && btn.bgXmlColorKey == null) {
+                            Text(
+                                "Is button ka background solid/gradient drawable nahi mila — neeche preview mein tap karke dekho.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        btn.drawableColors.forEach { entry ->
+                            val curHex = vm.xmlColorEdits[entry.key] ?: entry.hex
+                            val label = when {
+                                entry.tag.equals("stroke", ignoreCase = true) -> "Border colour"
+                                entry.tag.equals("solid", ignoreCase = true) -> "Background colour"
+                                entry.tag.equals("gradient", ignoreCase = true) &&
+                                    entry.attrName.contains("start", ignoreCase = true) ->
+                                    "Background gradient start colour"
+                                entry.tag.equals("gradient", ignoreCase = true) ->
+                                    "Background gradient end colour"
+                                else -> "${entry.tag} ${entry.attrName}"
+                            }
+                            Row(
+                                Modifier.padding(top = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    Modifier
+                                        .size(28.dp)
+                                        .background(Color(Utils.colorInt(curHex)), CircleShape)
+                                        .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
+                                        .clickable { editDrawable = entry }
+                                )
+                                Text(
+                                    "$label · ${curHex.uppercase(Locale.US)}",
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(start = 8.dp),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                TextButton(onClick = { editDrawable = entry }) { Text("Change") }
+                            }
+                        }
+                        if (btn.bgXmlColorKey != null) {
+                            TextButton(
+                                onClick = {
+                                    selectedKey = btn.key
+                                    showBgColor = true
+                                }
+                            ) { Text("Background colour change karo") }
+                        }
+                        TextButton(onClick = { selectedKey = btn.key }) {
+                            Text("Is button ko preview mein select karke text/rang edit karo")
+                        }
                     }
                 }
             }
