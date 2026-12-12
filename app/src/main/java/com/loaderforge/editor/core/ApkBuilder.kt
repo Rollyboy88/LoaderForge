@@ -20,6 +20,8 @@ import com.reandroid.arsc.chunk.xml.AndroidManifestBlock
 import com.reandroid.arsc.chunk.xml.ResXmlAttribute
 import com.reandroid.arsc.chunk.xml.ResXmlElement
 import com.reandroid.arsc.value.DataType
+import com.reandroid.dex.model.DexFile as ArscDexFile
+import com.reandroid.dex.sections.SectionType
 import com.reandroid.graphics.AndroidColor
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -580,6 +582,16 @@ class ApkBuilder(private val context: Context) {
                 return@forEachIndexed
             }
 
+            onProgress(base, "Patching $name strings")
+            val pooled = patchDexStrings(bytes, applicable)
+            if (pooled != null) {
+                val out = ByteInputSource(pooled.first, name)
+                out.copyAttributes(source)
+                module.add(out)
+                onLog("$name: replaced ${pooled.second} string(s) in the DEX string pool")
+                return@forEachIndexed
+            }
+
             onProgress(base, "Disassembling $name")
             val dexFile = File(dexRoot, name.replace('/', '_'))
             dexFile.writeBytes(bytes)
@@ -641,6 +653,53 @@ class ApkBuilder(private val context: Context) {
             } finally {
                 Utils.deleteRecursively(smaliDir)
                 dexFile.delete()
+            }
+        }
+    }
+
+    private fun patchDexStrings(
+        bytes: ByteArray,
+        replacements: List<FindReplace>
+    ): Pair<ByteArray, Int>? {
+        var dex: ArscDexFile? = null
+        return try {
+            val dexFile = ArscDexFile.read(bytes)
+            dex = dexFile
+            var hits = 0
+            for (layout in dexFile) {
+                val section = layout.getSection(SectionType.STRING_ID)
+                for (id in section) {
+                    val value = try {
+                        id.string
+                    } catch (_: Throwable) {
+                        null
+                    } ?: continue
+                    var next = value
+                    for (r in replacements) {
+                        if (r.old.isNotEmpty() && next.contains(r.old)) {
+                            next = next.replace(r.old, r.new)
+                        }
+                    }
+                    if (next != value) {
+                        id.setString(next)
+                        hits++
+                    }
+                }
+            }
+            if (hits == 0) {
+                null
+            } else {
+                dexFile.refreshFull()
+                val out = ByteArrayOutputStream()
+                dexFile.write(out)
+                out.toByteArray() to hits
+            }
+        } catch (_: Throwable) {
+            null
+        } finally {
+            try {
+                dex?.close()
+            } catch (_: Throwable) {
             }
         }
     }
