@@ -28,10 +28,11 @@ import com.loaderforge.editor.ui.screens.BrandScreen
 import com.loaderforge.editor.ui.screens.BuildScreen
 import com.loaderforge.editor.ui.screens.ColorScreen
 import com.loaderforge.editor.ui.screens.LinksScreen
+import com.loaderforge.editor.ui.screens.MediaScreen
 import com.loaderforge.editor.ui.screens.OpenScreen
 import com.loaderforge.editor.ui.screens.TextScreen
 
-private val tabs = listOf("Open", "Brand", "Text", "Colours", "Links", "Build")
+private val tabs = listOf("Open", "Brand", "Text", "Colours", "Media", "Links", "Build")
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -98,7 +99,8 @@ fun EditorScreen(vm: EditorViewModel) {
                     1 -> BrandScreen(vm)
                     2 -> TextScreen(vm)
                     3 -> ColorScreen(vm)
-                    4 -> LinksScreen(vm)
+                    4 -> MediaScreen(vm)
+                    5 -> LinksScreen(vm)
                     else -> BuildScreen(vm)
                 }
             }
