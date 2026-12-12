@@ -36,6 +36,7 @@ class ApkScanner(private val context: Context) {
         val fonts = LinkedHashMap<String, FontResItem>()
         val xmlTexts = ArrayList<XmlTextItem>()
         val xmlColors = ArrayList<XmlColorItem>()
+        val allXmlPaths = LinkedHashSet<String>()
         val refStringsByFile = HashMap<String, LinkedHashSet<String>>()
         val refDrawablesByFile = HashMap<String, LinkedHashSet<String>>()
         val refColorsByFile = HashMap<String, LinkedHashSet<String>>()
@@ -88,7 +89,7 @@ class ApkScanner(private val context: Context) {
             }
 
             onProgress("Reading layouts and XML text")
-            val xmlPaths = resFiles.mapNotNull { it.filePath }.toHashSet()
+            allXmlPaths.addAll(resFiles.mapNotNull { it.filePath })
             for (resFile in resFiles) {
                 val path = resFile.filePath ?: continue
                 if (!path.startsWith("res/") || !path.endsWith(".xml")) continue
@@ -144,7 +145,7 @@ class ApkScanner(private val context: Context) {
             if (isLayout && (byName || byRefs) && file !in popupLayouts) popupLayouts.add(file)
         }
         // Layouts with float/popup keywords in their file name but no string refs.
-        for (file in xmlPaths) {
+        for (file in allXmlPaths) {
             val lowerFile = file.lowercase(Locale.US)
             if (lowerFile.startsWith("res/layout") && lowerFile.endsWith(".xml") &&
                 listOf("float", "popup", "overlay").any { lowerFile.contains(it) } &&
