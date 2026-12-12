@@ -854,16 +854,21 @@ class ApkBuilder(private val context: Context) {
 
         fun sign(input: File, output: File, options: SigningOptions, minSdk: Int) {
             val loaded = loadKey(options)
-            val config = ApkSigner.SignerConfig.Builder("CERT", loaded.key, loaded.certs)
-                .setMinSdkVersion(minSdk)
-                .build()
-            ApkSigner.Builder(listOf(config))
+            val safeMinSdk = minSdk.coerceIn(21, 36)
+            // SDK-targeted signer configs require V3 on P (28)+. Loaders with
+            // minSdk < 28 must not get a targeted config, and V3 stays enabled
+            // for every APK (older platforms ignore the V3 block).
+            val configBuilder = ApkSigner.SignerConfig.Builder("CERT", loaded.key, loaded.certs)
+            if (safeMinSdk >= 28) {
+                configBuilder.setMinSdkVersion(safeMinSdk)
+            }
+            ApkSigner.Builder(listOf(configBuilder.build()))
                 .setInputApk(input)
                 .setOutputApk(output)
-                .setMinSdkVersion(minSdk)
+                .setMinSdkVersion(safeMinSdk)
                 .setV1SigningEnabled(true)
                 .setV2SigningEnabled(true)
-                .setV3SigningEnabled(minSdk >= 28)
+                .setV3SigningEnabled(true)
                 .setV4SigningEnabled(false)
                 .setAlignmentPreserved(true)
                 .build()
