@@ -412,11 +412,17 @@ class ApkScanner(private val context: Context) {
                 !srcValue.isNullOrBlank() && (srcValue.contains('/') || srcValue.endsWith(".png")) -> srcValue
                 else -> null
             }
+            val bgAttrEarly = find("background")
+            val (bgValueEarly, bgNameEarly, bgTypeEarly) = resolved(bgAttrEarly)
+            val isContainer = simpleTag in setOf(
+                "LinearLayout", "FrameLayout", "RelativeLayout", "ConstraintLayout",
+                "CardView", "ScrollView", "View"
+            ) && bgAttrEarly != null
             val interesting = simpleTag in setOf(
                 "TextView", "Button", "EditText", "CheckBox", "RadioButton", "ImageView", "SeekBar", "Switch"
-            ) || !textValue.isNullOrBlank() || imageName != null
+            ) || !textValue.isNullOrBlank() || imageName != null || isContainer
             if (!interesting) return
-            if (textValue.isNullOrBlank() && imageName == null &&
+            if (textValue.isNullOrBlank() && imageName == null && !isContainer &&
                 simpleTag !in setOf("Button", "ImageView", "SeekBar")
             ) {
                 return
@@ -424,8 +430,10 @@ class ApkScanner(private val context: Context) {
 
             val textColorAttr = find("textColor")
             val (colorHex, colorName, colorType) = resolved(textColorAttr)
-            val bgAttr = find("background")
-            val (bgValue, bgName, bgType) = resolved(bgAttr)
+            val bgAttr = bgAttrEarly
+            val bgValue = bgValueEarly
+            val bgName = bgNameEarly
+            val bgType = bgTypeEarly
             var backgroundHex: String? = if (bgType == "color") bgValue else null
             if (backgroundHex == null && bgType == "drawable" && bgName != null) {
                 val entry = xmlColors.firstOrNull { item ->
@@ -464,7 +472,8 @@ class ApkScanner(private val context: Context) {
                     heightDp = dimOf(find("layout_height")),
                     marginStartDp = marginStart,
                     marginTopDp = marginTop,
-                    imageName = imageName
+                    imageName = imageName,
+                    isContainer = isContainer
                 )
             )
         } catch (_: Throwable) {

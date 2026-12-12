@@ -18,7 +18,8 @@ Builds are produced by GitHub Actions on every push:
 | Brand | App name (manifest label + `app_name` string), launcher logo |
 | All | Package rename (optional) + find & replace everywhere: string resources, DEX, assets, XML and native `.so` strings |
 | Popup | Only when detected: popup title/menu texts, horizontal/vertical size, border/background/text colours, popup text style, game-screen overlay watermark & expiry colours |
-| Preview | Live View & Edit: tap/drag layout elements, instant text/colour/size/style preview, drag position and zoom per element |
+| Preview | Live View & Edit: tap/drag layout elements (including background containers), instant text/border/background colour, size/style preview, hide element, drag position and zoom per element |
+| Brand | Animations switch removes view/layout animations and hides Lottie views |
 | Text | Every string resource, every label/hint/text attribute in layouts |
 | Colours | Colour resources and hard-coded XML colours, with colour picker |
 | Media | Any drawable image, background, or font file |

@@ -118,7 +118,8 @@ data class LayoutNodeItem(
     val marginStartDp: Float,
     val marginTopDp: Float,
     val imageName: String?,
-    val drawableColors: List<XmlColorItem> = emptyList()
+    val drawableColors: List<XmlColorItem> = emptyList(),
+    val isContainer: Boolean = false
 ) {
     val key: String get() = "$file|$elementIndex"
 }
@@ -167,7 +168,9 @@ data class BuildRequest(
     val nodeTextStyles: Map<String, Int> = emptyMap(),
     val overlayWatermarkColor: String? = null,
     val overlayExpiryColor: String? = null,
-    val overlayWatermarkText: String? = null
+    val overlayWatermarkText: String? = null,
+    val hiddenNodes: List<String> = emptyList(),
+    val removeAnimations: Boolean = false
 )
 
 sealed interface BuildState {

@@ -26,6 +26,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -273,20 +274,23 @@ private fun PreviewNode(
         else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
     }
 
+    val hidden = node.key in vm.hiddenNodes
     Box(
         Modifier
             .offset(
                 x = ((node.marginStartDp + totalDxDp) * frameScale).dp,
                 y = ((node.marginTopDp + totalDyDp) * frameScale).dp
             )
-            .background(bgColor, shape)
+            .background(bgColor.copy(alpha = if (hidden) 0.25f else bgColor.alpha), shape)
             .border(
                 when {
+                    hidden -> 2.dp
                     selected -> 2.dp
                     borderHex != null -> 2.dp
                     else -> 1.dp
                 },
                 when {
+                    hidden -> MaterialTheme.colorScheme.error
                     selected -> MaterialTheme.colorScheme.primary
                     borderHex != null -> Color(Utils.colorInt(borderHex))
                     else -> MaterialTheme.colorScheme.outline
@@ -318,7 +322,23 @@ private fun PreviewNode(
             }
             .padding(horizontal = 8.dp, vertical = 6.dp)
     ) {
-        if (node.imageName != null && text.isBlank()) {
+        if (hidden) {
+            Text(
+                "HIDDEN · ${node.tag}" + if (text.isNotBlank()) " · $text" else "",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.error,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        } else if (node.isContainer) {
+            Text(
+                "Container · @drawable/${node.backgroundName ?: "?"}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        } else if (node.imageName != null && text.isBlank()) {
             Text(
                 "Image · ${node.imageName}",
                 style = MaterialTheme.typography.labelSmall,
@@ -390,6 +410,27 @@ private fun NodeEditorPanel(
                 "Image: ${node.imageName} (Media tab se badlo)",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Row(
+            Modifier.padding(top = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "Hide element",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    "Spin ring / animation wala element yahan se poori tarah hata sakte ho.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Switch(
+                checked = node.key in vm.hiddenNodes,
+                onCheckedChange = { vm.toggleNodeHidden(node.key) }
             )
         }
 
@@ -481,8 +522,16 @@ private fun NodeEditorPanel(
                 entry.tag.equals("stroke", ignoreCase = true) -> "Border colour"
                 entry.tag.equals("solid", ignoreCase = true) -> "Background colour"
                 entry.tag.equals("gradient", ignoreCase = true) &&
-                    entry.attrName.contains("start", ignoreCase = true) -> "Gradient start colour"
-                entry.tag.equals("gradient", ignoreCase = true) -> "Gradient end colour"
+                    entry.attrName.contains("start", ignoreCase = true) -> when {
+                    node.isContainer -> "Border gradient start colour"
+                    node.tag.equals("Button", ignoreCase = true) -> "Button background gradient start colour"
+                    else -> "Gradient start colour"
+                }
+                entry.tag.equals("gradient", ignoreCase = true) -> when {
+                    node.isContainer -> "Border gradient end colour"
+                    node.tag.equals("Button", ignoreCase = true) -> "Button background gradient end colour"
+                    else -> "Gradient end colour"
+                }
                 else -> "${entry.tag} ${entry.attrName}"
             }
             Row(

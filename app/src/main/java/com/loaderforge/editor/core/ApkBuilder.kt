@@ -405,6 +405,27 @@ class ApkBuilder(private val context: Context) {
                     }
                     // Visual editor: drag offset + zoom for this element.
                     val nodeKey = "$path|$myIndex"
+                    if (request.removeAnimations) {
+                        for (a in ArrayList(attrList)) {
+                            val an = (a.name ?: "").lowercase(Locale.US)
+                            if (an == "animation" || an == "layoutanimation") {
+                                try {
+                                    if (element.removeAttribute(a)) modified = true
+                                } catch (_: Throwable) {
+                                }
+                            }
+                        }
+                    }
+                    val hideElement = nodeKey in request.hiddenNodes ||
+                        (request.removeAnimations && tagName.endsWith("LottieAnimationView"))
+                    if (hideElement) {
+                        try {
+                            element.getOrCreateAndroidAttribute("visibility", 0x010100dc)
+                                .setTypeAndData(DataType.DEC, 8)
+                            modified = true
+                        } catch (_: Throwable) {
+                        }
+                    }
                     val nodeScale = request.nodeScales[nodeKey]
                     if (nodeScale != null && nodeScale != 1f) {
                         for (a in attrList) {

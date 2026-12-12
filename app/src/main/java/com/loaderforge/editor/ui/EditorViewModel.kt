@@ -56,6 +56,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         private set
     var overlayExpiryColor by mutableStateOf<String?>(null)
         private set
+    var removeAnimations by mutableStateOf(false)
+    var hiddenNodes by mutableStateOf<List<String>>(emptyList())
+        private set
     var resizeImages by mutableStateOf(true)
     var signing by mutableStateOf(SigningOptions())
     var message by mutableStateOf<String?>(null)
@@ -140,7 +143,13 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         nodeTextStyles = emptyMap()
         overlayWatermarkColor = null
         overlayExpiryColor = null
+        removeAnimations = false
+        hiddenNodes = emptyList()
         resizeImages = true
+    }
+
+    fun toggleNodeHidden(key: String) {
+        hiddenNodes = if (key in hiddenNodes) hiddenNodes - key else hiddenNodes + key
     }
 
     fun updateOverlayWatermarkColor(hex: String?) {
@@ -470,7 +479,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             nodeTextStyles = nodeTextStyles,
             overlayWatermarkColor = overlayWatermarkColor,
             overlayExpiryColor = overlayExpiryColor,
-            overlayWatermarkText = current.overlayWatermarkText
+            overlayWatermarkText = current.overlayWatermarkText,
+            hiddenNodes = hiddenNodes,
+            removeAnimations = removeAnimations
         )
         buildLog.clear()
         buildLog.add("Building ${current.sourceApk.name}")
