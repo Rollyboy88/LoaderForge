@@ -143,7 +143,19 @@ object Utils {
     const val UNIT_IN = 4
     const val UNIT_MM = 5
 
-    fun dimensionValue(data: Int): Float = Float.fromBits(data and 0xFFFFFF00.toInt())
+    // Android Res_value complex (dimension/fraction) encoding:
+    // mantissa in bits 8..31, radix in bits 4..5, unit in bits 0..3.
+    fun dimensionValue(data: Int): Float {
+        val mantissa = data and 0xFFFFFF00.toInt()
+        val radixFlag = (data shr 4) and 0x3
+        val multiplier = when (radixFlag) {
+            0 -> 1f / (1 shl 8)
+            1 -> 1f / (1 shl 7) * (1f / (1 shl 8))
+            2 -> 1f / (1 shl 15) * (1f / (1 shl 8))
+            else -> 1f / (1 shl 23) * (1f / (1 shl 8))
+        }
+        return mantissa * multiplier
+    }
 
     fun dimensionUnit(data: Int): Int = data and 0xFF
 
@@ -156,8 +168,23 @@ object Utils {
         else -> "px"
     }
 
-    fun encodeDimension(value: Float, unit: Int): Int {
-        return (value.toBits() and 0xFFFFFF00.toInt()) or (unit and 0xFF)
+    fun encodeDimension(valueIn: Float, unit: Int): Int {
+        var value = valueIn
+        if (!value.isFinite()) value = 0f
+        val neg = value < 0f
+        if (neg) value = -value
+        value = value.coerceAtMost(1_000_000f)
+        val bits = (value.toDouble() * (1L shl 23) + 0.5).toLong()
+        val (flag, shift) = when {
+            (bits and 0x7FFFFFL) == 0L -> 0 to 23
+            (bits and -0x800000L) == 0L -> 3 to 0
+            (bits and -0x80000000L) == 0L -> 2 to 8
+            (bits and -0x8000000000L) == 0L -> 1 to 16
+            else -> 0 to 23
+        }
+        var mantissa = ((bits shr shift) and 0xFFFFFFL).toInt()
+        if (neg) mantissa = (-mantissa) and 0xFFFFFF
+        return (flag shl 4) or (mantissa shl 8) or (unit and 0xF)
     }
 
     fun scaleDimension(data: Int, scale: Float): Int? {
