@@ -1,0 +1,844 @@
+package com.loaderforge.editor.core
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import com.android.apksig.ApkSigner
+import com.android.apksig.ApkVerifier
+import com.android.tools.smali.baksmali.Baksmali
+import com.android.tools.smali.baksmali.BaksmaliOptions
+import com.android.tools.smali.dexlib2.DexFileFactory
+import com.android.tools.smali.dexlib2.Opcodes
+import com.android.tools.smali.smali.Smali
+import com.android.tools.smali.smali.SmaliOptions
+import com.reandroid.apk.ApkModule
+import com.reandroid.apk.ResFile
+import com.reandroid.archive.ByteInputSource
+import com.reandroid.archive.InputSource
+import com.reandroid.arsc.chunk.PackageBlock
+import com.reandroid.arsc.chunk.xml.AndroidManifestBlock
+import com.reandroid.arsc.chunk.xml.ResXmlAttribute
+import com.reandroid.arsc.chunk.xml.ResXmlElement
+import com.reandroid.arsc.value.DataType
+import com.reandroid.graphics.AndroidColor
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.nio.file.Files
+import java.security.KeyStore
+import java.security.PrivateKey
+import java.security.cert.X509Certificate
+import java.util.Locale
+import java.util.zip.ZipFile
+import kotlin.math.max
+
+class ApkBuilder(private val context: Context) {
+
+    data class Result(val output: File, val warnings: List<String>)
+
+    fun build(
+        request: BuildRequest,
+        onProgress: (Float, String) -> Unit,
+        onLog: (String) -> Unit
+    ): Result {
+        val input = request.inputApk
+        require(input.isFile) { "Input APK does not exist" }
+        val output = request.outputApk
+        if (output.exists() && output.canonicalFile == input.canonicalFile) {
+            throw IllegalArgumentException("Output cannot overwrite the source APK")
+        }
+        output.parentFile?.mkdirs()
+
+        val workspace = File(context.filesDir, "workspace/build")
+        Utils.deleteRecursively(workspace)
+        workspace.mkdirs()
+        val unsigned = File(workspace, "unsigned.apk")
+        val signed = File(workspace, "signed.apk")
+        val warnings = ArrayList<String>()
+
+        onProgress(0.02f, "Opening APK")
+        val module = ApkModule.loadApkFile(input)
+        try {
+            val manifest = module.androidManifestBlock
+                ?: throw IllegalStateException("AndroidManifest.xml not found")
+            val table = module.tableBlock
+                ?: throw IllegalStateException("resources.arsc not found")
+            val pkg = table.pickOne()
+                ?: throw IllegalStateException("No package found")
+
+            onProgress(0.08f, "Applying app name")
+            applyAppName(manifest, pkg, request.appName)
+
+            onProgress(0.12f, "Applying strings")
+            applyStringEdits(pkg, request.stringEdits, request.appName, warnings)
+
+            onProgress(0.16f, "Applying colours")
+            applyColorEdits(pkg, request.colorEdits, warnings)
+
+            onProgress(0.20f, "Scaling dimensions")
+            if (request.uiScale != 1f) {
+                scaleDimenResources(pkg, request.uiScale)
+            }
+
+            onProgress(0.24f, "Editing layouts and XML")
+            applyXmlChanges(module, pkg, request, warnings)
+
+            onProgress(0.42f, "Replacing images and fonts")
+            applyFileReplacements(module, request.imageReplacements, request.fontReplacements, request.resizeImages, warnings)
+
+            onProgress(0.50f, "Patching DEX strings")
+            applyDexReplacements(module, request.replacements, workspace, onProgress, onLog)
+
+            onProgress(0.72f, "Patching asset files")
+            applyAssetReplacements(module, request.replacements, onLog)
+
+            onProgress(0.78f, "Writing unsigned APK")
+            module.setApkSignatureBlock(null)
+            removeOldSignatures(module)
+            ensureUncompressed(module)
+            module.writeApk(unsigned)
+        } finally {
+            try {
+                module.close()
+            } catch (_: Throwable) {
+            }
+        }
+
+        if (!unsigned.isFile || unsigned.length() < 1024L) {
+            throw IllegalStateException("APK writer produced an invalid file")
+        }
+
+        onProgress(0.86f, "Signing APK")
+        Signer(context).sign(unsigned, signed, request.signing)
+        onProgress(0.94f, "Verifying signature")
+        val verified = try {
+            ApkVerifier.Builder(signed).setMinCheckedPlatformVersion(26).build().verify().isVerified
+        } catch (e: Throwable) {
+            throw IllegalStateException("Signature verification failed: ${e.message}", e)
+        }
+        if (!verified) throw IllegalStateException("APK signature verification failed")
+
+        if (output.exists()) output.delete()
+        Utils.copyFile(signed, output)
+        onProgress(1f, "Done")
+        try {
+            Utils.deleteRecursively(workspace)
+        } catch (_: Throwable) {
+        }
+        return Result(output, warnings)
+    }
+
+    private fun applyAppName(manifest: AndroidManifestBlock, pkg: PackageBlock, appName: String?) {
+        if (appName.isNullOrBlank()) return
+        manifest.setApplicationLabel(appName)
+        val resource = pkg.getResource("string", "app_name") ?: return
+        val iterator = resource.iterator(false)
+        while (iterator.hasNext()) {
+            val entry = iterator.next() ?: continue
+            try {
+                if (entry.valueType == DataType.STRING || entry.valueType == null) {
+                    entry.setDataAsString(appName)
+                }
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    private fun applyStringEdits(
+        pkg: PackageBlock,
+        edits: Map<String, String>,
+        appName: String?,
+        warnings: MutableList<String>
+    ) {
+        for ((name, value) in edits) {
+            if (name == "app_name" && !appName.isNullOrBlank()) continue
+            val resource = pkg.getResource("string", name)
+            if (resource == null) {
+                warnings.add("String resource not found: $name")
+                continue
+            }
+            var changed = false
+            val iterator = resource.iterator(false)
+            while (iterator.hasNext()) {
+                val entry = iterator.next() ?: continue
+                try {
+                    val type = entry.valueType
+                    if (type == null || type == DataType.STRING) {
+                        entry.setDataAsString(value)
+                        changed = true
+                    }
+                } catch (_: Throwable) {
+                }
+            }
+            if (!changed) warnings.add("Could not edit string: $name")
+        }
+    }
+
+    private fun applyColorEdits(
+        pkg: PackageBlock,
+        edits: Map<String, String>,
+        warnings: MutableList<String>
+    ) {
+        for ((name, hex) in edits) {
+            val normalized = Utils.normalizeHex(hex)
+            if (normalized == null) {
+                warnings.add("Invalid colour for $name: $hex")
+                continue
+            }
+            val color = try {
+                AndroidColor.parseHex(normalized)
+            } catch (_: Throwable) {
+                null
+            }
+            if (color == null) {
+                warnings.add("Invalid colour for $name: $hex")
+                continue
+            }
+            val resource = pkg.getResource("color", name)
+            if (resource == null) {
+                warnings.add("Colour resource not found: $name")
+                continue
+            }
+            var changed = false
+            val iterator = resource.iterator(false)
+            while (iterator.hasNext()) {
+                val entry = iterator.next() ?: continue
+                try {
+                    val type = entry.valueType
+                    if (type != null && type.isColor) {
+                        entry.setDataAsColor(color)
+                        changed = true
+                    }
+                } catch (_: Throwable) {
+                }
+            }
+            if (!changed) warnings.add("Could not edit colour: $name")
+        }
+    }
+
+    private fun scaleDimenResources(pkg: PackageBlock, scale: Float) {
+        val iterator = pkg.getResources("dimen")
+        while (iterator.hasNext()) {
+            val resource = iterator.next() ?: continue
+            val entries = resource.iterator(false)
+            while (entries.hasNext()) {
+                val entry = entries.next() ?: continue
+                try {
+                    if (entry.valueType != DataType.DIMENSION) continue
+                    val value = entry.resValue?.data ?: continue
+                    val scaled = Utils.scaleDimension(value, scale) ?: continue
+                    entry.setDataAsRaw(DataType.DIMENSION, scaled)
+                } catch (_: Throwable) {
+                }
+            }
+        }
+    }
+
+    private fun applyXmlChanges(
+        module: ApkModule,
+        pkg: PackageBlock,
+        request: BuildRequest,
+        warnings: MutableList<String>
+    ) {
+        val replacements = request.replacements.filter { it.inXml }
+        val resFiles = module.listResFiles()
+        for (resFile in resFiles) {
+            val path = resFile.filePath ?: continue
+            if (!path.startsWith("res/") || !path.endsWith(".xml")) continue
+            if (!resFile.isBinaryXml) continue
+            var modified = false
+            try {
+                val doc = resFile.readAsXmlDocument() ?: continue
+                doc.setPackageBlock(pkg)
+                val root = doc.documentElement ?: continue
+                var index = -1
+                fun walk(element: ResXmlElement) {
+                    index++
+                    val myIndex = index
+                    val attrs = element.attributes
+                    while (attrs.hasNext()) {
+                        val attr = attrs.next() ?: continue
+                        val name = attr.name ?: continue
+                        val key = "$path|$myIndex|${attr.nameId}|$name"
+
+                        val textEdit = request.xmlTextEdits[key]
+                        if (textEdit != null) {
+                            if (applyAttributeValue(attr, textEdit)) modified = true
+                        }
+
+                        val colorEdit = request.xmlColorEdits[key]
+                        if (colorEdit != null) {
+                            val normalized = Utils.normalizeHex(colorEdit)
+                            if (normalized != null) {
+                                try {
+                                    attr.setDataAsColor(AndroidColor.parseHex(normalized))
+                                    modified = true
+                                } catch (_: Throwable) {
+                                    warnings.add("Invalid XML colour: $colorEdit ($path)")
+                                }
+                            }
+                        }
+
+                        if (request.uiScale != 1f) {
+                            try {
+                                if (attr.dataType == DataType.DIMENSION) {
+                                    val raw = attr.data
+                                    val scaled = Utils.scaleDimension(raw, request.uiScale)
+                                    if (scaled != null) {
+                                        attr.setDataAsRaw(DataType.DIMENSION, scaled)
+                                        modified = true
+                                    }
+                                }
+                            } catch (_: Throwable) {
+                            }
+                        }
+
+                        if (replacements.isNotEmpty()) {
+                            val type = try {
+                                attr.dataType
+                            } catch (_: Throwable) {
+                                null
+                            }
+                            if (type == DataType.STRING) {
+                                val value = try {
+                                    attr.valueString
+                                } catch (_: Throwable) {
+                                    null
+                                }
+                                if (!value.isNullOrEmpty()) {
+                                    var next = value
+                                    for (r in replacements) {
+                                        if (r.old.isNotEmpty() && next.contains(r.old)) {
+                                            next = next.replace(r.old, r.new)
+                                        }
+                                    }
+                                    if (next != value && applyAttributeValue(attr, next)) {
+                                        modified = true
+                                    }
+                                }
+                            } else if (type == DataType.COLOR) {
+                                val current = try {
+                                    attr.valueString
+                                } catch (_: Throwable) {
+                                    null
+                                }
+                                if (current != null) {
+                                    for (r in replacements) {
+                                        if (r.old.equals(current, ignoreCase = true)) {
+                                            val normalized = Utils.normalizeHex(r.new)
+                                            if (normalized != null) {
+                                                try {
+                                                    attr.setDataAsColor(AndroidColor.parseHex(normalized))
+                                                    modified = true
+                                                } catch (_: Throwable) {
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    val children = element.iterator()
+                    while (children.hasNext()) {
+                        val node = children.next()
+                        if (node is ResXmlElement) walk(node)
+                    }
+                }
+                walk(root)
+                if (modified) {
+                    doc.refreshFull()
+                    val bytes = ByteArrayOutputStream()
+                    doc.writeBytes(bytes)
+                    val oldSource = module.getZipEntryMap().getInputSource(path)
+                    val source = ByteInputSource(bytes.toByteArray(), path)
+                    source.copyAttributes(oldSource)
+                    module.add(source)
+                }
+            } catch (e: Throwable) {
+                if (modified) {
+                    warnings.add("Could not rebuild XML: $path (${e.message})")
+                }
+            }
+        }
+    }
+
+    private fun applyAttributeValue(attr: ResXmlAttribute, value: String): Boolean {
+        val name = attr.name?.lowercase(Locale.US) ?: ""
+        try {
+            val normalized = Utils.normalizeHex(value)
+            if (normalized != null) {
+                val type = attr.dataType
+                if (type == DataType.COLOR || name.contains("color")) {
+                    attr.setDataAsColor(AndroidColor.parseHex(normalized))
+                    return true
+                }
+            }
+            val dim = Utils.parseDimension(value)
+            if (dim != null) {
+                val type = attr.dataType
+                if (type == DataType.DIMENSION || name.endsWith("size") || name.contains("width") ||
+                    name.contains("height") || name.contains("padding") || name.contains("margin") ||
+                    name.contains("radius") || name.contains("elevation")
+                ) {
+                    attr.setDataAsRaw(DataType.DIMENSION, Utils.encodeDimension(dim.first, dim.second))
+                    return true
+                }
+            }
+            if (value == "true" || value == "false") {
+                if (attr.dataType == DataType.BOOLEAN) {
+                    attr.setDataAsBoolean(value.toBoolean())
+                    return true
+                }
+            }
+            attr.encode(attr.uri, attr.prefix, attr.name, value, false)
+            return true
+        } catch (_: Throwable) {
+            return try {
+                attr.setDataAsString(value)
+                true
+            } catch (_: Throwable) {
+                false
+            }
+        }
+    }
+
+    private fun applyFileReplacements(
+        module: ApkModule,
+        images: Map<String, String>,
+        fonts: Map<String, String>,
+        resizeImages: Boolean,
+        warnings: MutableList<String>
+    ) {
+        for ((zipPath, localPath) in images) {
+            val oldSource = module.getZipEntryMap().getInputSource(zipPath)
+            if (oldSource == null) {
+                warnings.add("Image entry not found: $zipPath")
+                continue
+            }
+            val file = File(localPath)
+            if (!file.isFile) {
+                warnings.add("Replacement image missing: $localPath")
+                continue
+            }
+            val bytes = try {
+                if (resizeImages && !zipPath.endsWith(".9.png")) {
+                    resizeImage(file, oldSource)
+                } else {
+                    file.readBytes()
+                }
+            } catch (_: Throwable) {
+                try {
+                    file.readBytes()
+                } catch (_: Throwable) {
+                    warnings.add("Could not read image: $localPath")
+                    continue
+                }
+            }
+            val source = ByteInputSource(bytes, zipPath)
+            source.copyAttributes(oldSource)
+            if (zipPath.endsWith(".9.png")) {
+                source.setUncompressed(false)
+            }
+            module.add(source)
+        }
+        for ((zipPath, localPath) in fonts) {
+            val oldSource = module.getZipEntryMap().getInputSource(zipPath)
+            if (oldSource == null) {
+                warnings.add("Font entry not found: $zipPath")
+                continue
+            }
+            val file = File(localPath)
+            if (!file.isFile) {
+                warnings.add("Replacement font missing: $localPath")
+                continue
+            }
+            val source = ByteInputSource(file.readBytes(), zipPath)
+            source.copyAttributes(oldSource)
+            module.add(source)
+        }
+    }
+
+    private fun resizeImage(file: File, oldSource: InputSource): ByteArray {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        try {
+            oldSource.openStream().use { BitmapFactory.decodeStream(it, null, bounds) }
+        } catch (_: Throwable) {
+        }
+        val targetW = bounds.outWidth
+        val targetH = bounds.outHeight
+        if (targetW <= 0 || targetH <= 0 || targetW > 4096 || targetH > 4096) {
+            return file.readBytes()
+        }
+        val decodeOptions = BitmapFactory.Options().apply {
+            inSampleSize = calculateSampleSize(file, targetW, targetH)
+        }
+        val bitmap = BitmapFactory.decodeFile(file.absolutePath, decodeOptions) ?: return file.readBytes()
+        val scaled = try {
+            Bitmap.createScaledBitmap(bitmap, targetW, targetH, true)
+        } catch (_: Throwable) {
+            bitmap
+        }
+        val isJpeg = file.extension.lowercase(Locale.US) in setOf("jpg", "jpeg")
+        val out = ByteArrayOutputStream()
+        if (isJpeg) {
+            scaled.compress(Bitmap.CompressFormat.JPEG, 92, out)
+        } else {
+            scaled.compress(Bitmap.CompressFormat.PNG, 100, out)
+        }
+        if (scaled !== bitmap) scaled.recycle()
+        bitmap.recycle()
+        return out.toByteArray()
+    }
+
+    private fun calculateSampleSize(file: File, targetW: Int, targetH: Int): Int {
+        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, options)
+        var sample = 1
+        var w = options.outWidth
+        var h = options.outHeight
+        while (w / 2 >= targetW && h / 2 >= targetH) {
+            w /= 2
+            h /= 2
+            sample *= 2
+        }
+        return max(1, sample)
+    }
+
+    private fun applyDexReplacements(
+        module: ApkModule,
+        replacements: List<FindReplace>,
+        workspace: File,
+        onProgress: (Float, String) -> Unit,
+        onLog: (String) -> Unit
+    ) {
+        val dexReplacements = replacements.filter { it.inDex && it.old.isNotEmpty() }
+        if (dexReplacements.isEmpty()) return
+        val sources = module.getInputSources().filter {
+            Regex("classes\\d*\\.dex").matches(it.alias)
+        }
+        if (sources.isEmpty()) {
+            onLog("No DEX files found")
+            return
+        }
+        val dexRoot = File(workspace, "dex")
+        dexRoot.mkdirs()
+        sources.forEachIndexed { dexIndex, source ->
+            val name = source.alias
+            val base = 0.50f + 0.22f * (dexIndex.toFloat() / sources.size)
+            onProgress(base, "Reading $name")
+            val bytes = try {
+                source.openStream().use { it.readBytes() }
+            } catch (e: Throwable) {
+                onLog("Could not read $name: ${e.message}")
+                return@forEachIndexed
+            }
+            val applicable = dexReplacements.filter { containsBytes(bytes, it.old.toByteArray(Charsets.UTF_8)) }
+            if (applicable.isEmpty()) return@forEachIndexed
+
+            val direct = applicable.all {
+                it.old.toByteArray(Charsets.UTF_8).size == it.new.toByteArray(Charsets.UTF_8).size &&
+                    isDirectPatchSafe(it.old)
+            }
+            if (direct) {
+                var patched = bytes
+                var total = 0
+                for (r in applicable) {
+                    val oldBytes = r.old.toByteArray(Charsets.UTF_8)
+                    val newBytes = r.new.toByteArray(Charsets.UTF_8)
+                    val result = replaceBytes(patched, oldBytes, newBytes)
+                    patched = result.first
+                    total += result.second
+                }
+                val out = ByteInputSource(patched, name)
+                out.copyAttributes(source)
+                module.add(out)
+                onLog("$name: patched $total string(s) directly")
+                return@forEachIndexed
+            }
+
+            onProgress(base, "Disassembling $name")
+            val dexFile = File(dexRoot, name.replace('/', '_'))
+            dexFile.writeBytes(bytes)
+            val smaliDir = File(workspace, "smali/${name.replace('/', '_')}")
+            Utils.deleteRecursively(smaliDir)
+            smaliDir.mkdirs()
+            val api = dexApiLevel(bytes)
+            try {
+                val dex = DexFileFactory.loadDexFile(dexFile, Opcodes.getDefault())
+                val options = BaksmaliOptions().apply {
+                    this.apiLevel = api
+                    this.debugInfo = true
+                    this.parameterRegisters = true
+                    this.localsDirective = true
+                    this.sequentialLabels = true
+                }
+                val ok = Baksmali.disassembleDexFile(dex, smaliDir, 2, options)
+                if (!ok) throw IllegalStateException("baksmali failed")
+                onProgress(base + 0.04f, "Replacing text in $name")
+                var changedFiles = 0
+                var occurrences = 0
+                Files.walk(smaliDir.toPath()).use { stream ->
+                    stream.filter { Files.isRegularFile(it) }.forEach { path ->
+                        val data = Files.readAllBytes(path)
+                        var text = String(data, Charsets.UTF_8)
+                        var changed = false
+                        for (r in applicable) {
+                            if (r.old.isNotEmpty() && text.contains(r.old)) {
+                                occurrences += countOccurrences(text, r.old)
+                                text = text.replace(r.old, r.new)
+                                changed = true
+                            }
+                        }
+                        if (changed) {
+                            Files.write(path, text.toByteArray(Charsets.UTF_8))
+                            changedFiles++
+                        }
+                    }
+                }
+                onLog("$name: smali replace in $changedFiles file(s), $occurrences occurrence(s)")
+                onProgress(base + 0.10f, "Assembling $name")
+                val outDex = File(workspace, "out_${name.replace('/', '_')}")
+                val smaliOptions = SmaliOptions().apply {
+                    outputDexFile = outDex.absolutePath
+                    apiLevel = api
+                    jobs = 2
+                    verboseErrors = true
+                }
+                val assembled = Smali.assemble(smaliOptions, smaliDir.absolutePath)
+                if (!assembled || !outDex.isFile || outDex.length() < 64) {
+                    throw IllegalStateException("smali failed")
+                }
+                val out = ByteInputSource(outDex.readBytes(), name)
+                out.copyAttributes(source)
+                module.add(out)
+                outDex.delete()
+            } catch (e: Throwable) {
+                throw IllegalStateException("Could not rebuild $name: ${e.message}", e)
+            } finally {
+                Utils.deleteRecursively(smaliDir)
+                dexFile.delete()
+            }
+        }
+    }
+
+    private fun applyAssetReplacements(
+        module: ApkModule,
+        replacements: List<FindReplace>,
+        onLog: (String) -> Unit
+    ) {
+        val assetReplacements = replacements.filter { it.inAssets && it.old.isNotEmpty() }
+        if (assetReplacements.isEmpty()) return
+        var count = 0
+        val sources = module.getInputSources()
+        for (source in sources) {
+            val path = source.alias
+            if (!Utils.isTextAsset(path)) continue
+            if (Regex("classes\\d*\\.dex").matches(path)) continue
+            if (path == "resources.arsc" || path == "AndroidManifest.xml") continue
+            val bytes = try {
+                source.openStream().use { it.readBytes() }
+            } catch (_: Throwable) {
+                continue
+            }
+            var text = String(bytes, Charsets.UTF_8)
+            var changed = false
+            for (r in assetReplacements) {
+                if (text.contains(r.old)) {
+                    text = text.replace(r.old, r.new)
+                    changed = true
+                }
+            }
+            if (changed) {
+                val out = ByteInputSource(text.toByteArray(Charsets.UTF_8), path)
+                out.copyAttributes(source)
+                module.add(out)
+                count++
+            }
+        }
+        if (count > 0) onLog("Patched $count text asset file(s)")
+    }
+
+    private fun removeOldSignatures(module: ApkModule) {
+        val remove = ArrayList<String>()
+        for (source in module.getInputSources()) {
+            val path = source.alias
+            if (path == "META-INF/MANIFEST.MF" ||
+                path == "META-INF/CERT.SF" ||
+                path == "META-INF/CERT.RSA" ||
+                path == "stamp-cert-sha256" ||
+                (path.startsWith("META-INF/") && (path.endsWith(".SF") || path.endsWith(".RSA") || path.endsWith(".SIG")))
+            ) {
+                remove.add(path)
+            }
+        }
+        for (path in remove) module.getZipEntryMap().remove(path)
+    }
+
+    private fun ensureUncompressed(module: ApkModule) {
+        module.getUncompressedFiles().addPath("resources.arsc")
+        val table = module.getZipEntryMap().getInputSource("resources.arsc")
+        table?.setUncompressed(true)
+        for (source in module.getInputSources()) {
+            if (source.alias.startsWith("lib/") && source.alias.endsWith(".so")) {
+                source.setUncompressed(true)
+                module.getUncompressedFiles().addPath(source.alias)
+            }
+        }
+    }
+
+    private fun dexApiLevel(bytes: ByteArray): Int {
+        if (bytes.size < 8) return 26
+        val version = String(bytes, 4, 3, Charsets.US_ASCII)
+        return when (version) {
+            "035" -> 23
+            "037" -> 24
+            "038" -> 26
+            "039" -> 28
+            "040" -> 30
+            else -> 26
+        }
+    }
+
+    private fun isDirectPatchSafe(old: String): Boolean {
+        if (old.contains("://")) return true
+        if (old.length < 12) return false
+        val punctuation = old.count { !it.isLetterOrDigit() && it != ' ' }
+        return punctuation >= 3
+    }
+
+    private fun containsBytes(haystack: ByteArray, needle: ByteArray): Boolean {
+        if (needle.isEmpty() || needle.size > haystack.size) return false
+        return indexOfBytes(haystack, needle, 0) >= 0
+    }
+
+    private fun replaceBytes(haystack: ByteArray, needle: ByteArray, replacement: ByteArray): Pair<ByteArray, Int> {
+        if (needle.isEmpty() || needle.size > haystack.size) return haystack to 0
+        var out = ByteArrayOutputStream(haystack.size)
+        var pos = 0
+        var count = 0
+        while (pos <= haystack.size - needle.size) {
+            val found = indexOfBytes(haystack, needle, pos)
+            if (found < 0) break
+            out.write(haystack, pos, found - pos)
+            out.write(replacement)
+            pos = found + needle.size
+            count++
+        }
+        if (count == 0) return haystack to 0
+        out.write(haystack, pos, haystack.size - pos)
+        return out.toByteArray() to count
+    }
+
+    private fun indexOfBytes(haystack: ByteArray, needle: ByteArray, start: Int): Int {
+        if (needle.isEmpty()) return -1
+        val last = haystack.size - needle.size
+        var i = start
+        outer@ while (i <= last) {
+            for (j in needle.indices) {
+                if (haystack[i + j] != needle[j]) {
+                    i++
+                    continue@outer
+                }
+            }
+            return i
+        }
+        return -1
+    }
+
+    private fun countOccurrences(text: String, needle: String): Int {
+        if (needle.isEmpty()) return 0
+        var count = 0
+        var index = text.indexOf(needle)
+        while (index >= 0) {
+            count++
+            index = text.indexOf(needle, index + needle.length)
+        }
+        return count
+    }
+
+    private class Signer(private val context: Context) {
+        private data class LoadedKey(
+            val alias: String,
+            val key: PrivateKey,
+            val certs: List<X509Certificate>
+        )
+
+        fun sign(input: File, output: File, options: SigningOptions) {
+            val loaded = loadKey(options)
+            val config = ApkSigner.SignerConfig.Builder("CERT", loaded.key, loaded.certs)
+                .setMinSdkVersion(26)
+                .build()
+            ApkSigner.Builder(listOf(config))
+                .setInputApk(input)
+                .setOutputApk(output)
+                .setMinSdkVersion(26)
+                .setV1SigningEnabled(true)
+                .setV2SigningEnabled(true)
+                .setV3SigningEnabled(true)
+                .setV4SigningEnabled(false)
+                .setAlignmentPreserved(true)
+                .build()
+                .sign()
+        }
+
+        private fun loadKey(options: SigningOptions): LoadedKey {
+            val storePassword = options.storePassword
+            val input: () -> java.io.InputStream = when (options.mode) {
+                KeyMode.BUILT_IN -> ({ context.assets.open("loaderforge.jks") })
+                KeyMode.CUSTOM -> {
+                    val file = options.customPath?.let { File(it) }
+                        ?: throw IllegalArgumentException("Choose a keystore file")
+                    if (!file.isFile) throw IllegalArgumentException("Keystore not found: ${file.absolutePath}")
+                    ({ FileInputStream(file) })
+                }
+            }
+            val keyStore = openKeyStore(input, storePassword.toCharArray())
+                ?: throw IllegalArgumentException("Could not open keystore (JKS/PKCS12)")
+
+            val alias = options.alias.takeIf { it.isNotBlank() }
+                ?: firstKeyAlias(keyStore)
+                ?: throw IllegalArgumentException("No private key found in keystore")
+            if (!keyStore.isKeyEntry(alias)) {
+                throw IllegalArgumentException("Alias not found in keystore: $alias")
+            }
+            val keyPass = options.keyPassword.ifBlank { storePassword }
+            val key = try {
+                keyStore.getKey(alias, keyPass.toCharArray()) as? PrivateKey
+            } catch (e: Throwable) {
+                throw IllegalArgumentException("Wrong key password for alias $alias", e)
+            } ?: throw IllegalArgumentException("Alias is not a private key: $alias")
+            val chain = keyStore.getCertificateChain(alias)
+                ?: throw IllegalArgumentException("No certificate chain for alias: $alias")
+            val certs = chain.mapNotNull { it as? X509Certificate }
+            if (certs.isEmpty()) throw IllegalArgumentException("No X.509 certificate for alias: $alias")
+            return LoadedKey(alias, key, certs)
+        }
+
+        private fun openKeyStore(input: () -> java.io.InputStream, password: CharArray): KeyStore? {
+            for (type in listOf("JKS", "PKCS12")) {
+                val store = try {
+                    KeyStore.getInstance(type)
+                } catch (_: Throwable) {
+                    continue
+                }
+                try {
+                    input().use { store.load(it, password) }
+                    return store
+                } catch (_: Throwable) {
+                }
+            }
+            return null
+        }
+
+        private fun firstKeyAlias(store: KeyStore): String? {
+            val aliases = store.aliases()
+            while (aliases.hasMoreElements()) {
+                val alias = aliases.nextElement()
+                if (store.isKeyEntry(alias)) return alias
+            }
+            return null
+        }
+    }
+}

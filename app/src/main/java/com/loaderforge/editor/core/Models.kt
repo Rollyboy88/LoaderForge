@@ -1,0 +1,128 @@
+package com.loaderforge.editor.core
+
+import java.io.File
+
+data class StringResItem(
+    val name: String,
+    val value: String,
+    val configs: Int
+)
+
+data class ColorResItem(
+    val name: String,
+    val hex: String,
+    val configs: Int
+)
+
+data class ImageResItem(
+    val path: String,
+    val resourceName: String,
+    val type: String,
+    val size: Long
+)
+
+data class FontResItem(
+    val path: String,
+    val resourceName: String,
+    val size: Long
+)
+
+data class XmlTextItem(
+    val file: String,
+    val elementIndex: Int,
+    val attrName: String,
+    val attrUri: String?,
+    val attrId: Int,
+    val tag: String,
+    val value: String,
+    val textLike: Boolean
+) {
+    val key: String get() = "$file|$elementIndex|$attrId|$attrName"
+}
+
+data class XmlColorItem(
+    val file: String,
+    val elementIndex: Int,
+    val attrName: String,
+    val attrUri: String?,
+    val attrId: Int,
+    val tag: String,
+    val hex: String
+) {
+    val key: String get() = "$file|$elementIndex|$attrId|$attrName"
+}
+
+data class UrlHit(
+    val url: String,
+    val dexCount: Int,
+    val assetCount: Int,
+    val resourceCount: Int
+) {
+    val total: Int get() = dexCount + assetCount + resourceCount
+}
+
+data class ProjectMeta(
+    val sourceApk: File,
+    val workingApk: File,
+    val displayName: String,
+    val packageName: String,
+    val versionName: String,
+    val versionCode: Int,
+    val iconPaths: List<String>,
+    val strings: List<StringResItem>,
+    val colors: List<ColorResItem>,
+    val images: List<ImageResItem>,
+    val fonts: List<FontResItem>,
+    val xmlTexts: List<XmlTextItem>,
+    val xmlColors: List<XmlColorItem>,
+    val urls: List<UrlHit>,
+    val dexFiles: List<String>
+)
+
+data class FindReplace(
+    val old: String,
+    val new: String,
+    val inDex: Boolean = true,
+    val inAssets: Boolean = true,
+    val inXml: Boolean = true
+)
+
+enum class KeyMode { BUILT_IN, CUSTOM }
+
+data class SigningOptions(
+    val mode: KeyMode = KeyMode.BUILT_IN,
+    val customPath: String? = null,
+    val storePassword: String = "loaderforge123",
+    val keyPassword: String = "loaderforge123",
+    val alias: String = "loaderforge"
+)
+
+data class BuildRequest(
+    val inputApk: File,
+    val outputApk: File,
+    val appName: String?,
+    val stringEdits: Map<String, String>,
+    val colorEdits: Map<String, String>,
+    val xmlTextEdits: Map<String, String>,
+    val xmlColorEdits: Map<String, String>,
+    val imageReplacements: Map<String, String>,
+    val fontReplacements: Map<String, String>,
+    val replacements: List<FindReplace>,
+    val uiScale: Float,
+    val resizeImages: Boolean,
+    val signing: SigningOptions
+)
+
+sealed interface BuildState {
+    data object Idle : BuildState
+    data class Running(val progress: Float, val step: String) : BuildState
+    data class Success(val output: File, val warnings: List<String>) : BuildState
+    data class Failed(val message: String) : BuildState
+}
+
+sealed interface ProjectState {
+    data object Empty : ProjectState
+    data class Loading(val step: String) : ProjectState
+    data class Loaded(val meta: ProjectMeta) : ProjectState
+    data class Failed(val message: String) : ProjectState
+}

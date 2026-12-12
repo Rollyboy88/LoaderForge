@@ -1,0 +1,184 @@
+package com.loaderforge.editor.core
+
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
+import java.io.File
+import java.io.FileOutputStream
+import java.util.Locale
+import kotlin.math.roundToInt
+
+object Utils {
+    fun humanSize(bytes: Long): String {
+        if (bytes < 1024) return "$bytes B"
+        val kb = bytes / 1024.0
+        if (kb < 1024) return String.format(Locale.US, "%.1f KB", kb)
+        val mb = kb / 1024.0
+        if (mb < 1024) return String.format(Locale.US, "%.1f MB", mb)
+        return String.format(Locale.US, "%.2f GB", mb / 1024.0)
+    }
+
+    fun copyFile(src: File, dst: File) {
+        dst.parentFile?.mkdirs()
+        src.inputStream().use { input ->
+            FileOutputStream(dst).use { output ->
+                input.copyTo(output, 1024 * 128)
+            }
+        }
+    }
+
+    fun deleteRecursively(file: File?) {
+        if (file == null || !file.exists()) return
+        if (file.isDirectory) {
+            file.listFiles()?.forEach { deleteRecursively(it) }
+        }
+        file.delete()
+    }
+
+    fun safeFileName(name: String): String {
+        val cleaned = name.replace(Regex("[\\\\/:*?\"<>|\\s]+"), "_").trim('_')
+        return cleaned.ifBlank { "loader" }
+    }
+
+    fun apkOutputName(sourceName: String): String {
+        val base = sourceName.removeSuffix(".apk").ifBlank { "loader" }
+        return "${safeFileName(base)}_LF.apk"
+    }
+
+    fun displayName(context: Context, uri: Uri): String? {
+        var result: String? = null
+        runCatching {
+            context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0 && cursor.moveToFirst()) result = cursor.getString(idx)
+            }
+        }
+        return result
+    }
+
+    fun copyUriToFile(context: Context, uri: Uri, dst: File): File {
+        dst.parentFile?.mkdirs()
+        context.contentResolver.openInputStream(uri)?.use { input ->
+            FileOutputStream(dst).use { output -> input.copyTo(output, 1024 * 128) }
+        } ?: throw IllegalStateException("Could not read selected file")
+        return dst
+    }
+
+    fun isTextAsset(path: String): Boolean {
+        val lower = path.lowercase(Locale.US)
+        if (lower.startsWith("res/")) return false
+        val ext = lower.substringAfterLast('.', "")
+        return ext in setOf(
+            "json", "xml", "txt", "html", "htm", "js", "css", "cfg", "ini",
+            "properties", "yml", "yaml", "lua", "smali", "csv", "md", "conf", "dat"
+        ) || (!lower.contains('.') && lower.startsWith("assets/"))
+    }
+
+    fun isImagePath(path: String): Boolean {
+        val ext = path.substringAfterLast('.', "").lowercase(Locale.US)
+        return ext in setOf("png", "jpg", "jpeg", "webp", "gif", "bmp")
+    }
+
+    fun isFontPath(path: String): Boolean {
+        val ext = path.substringAfterLast('.', "").lowercase(Locale.US)
+        return ext in setOf("ttf", "otf", "ttc", "woff", "woff2")
+    }
+
+    fun normalizeHex(input: String): String? {
+        var s = input.trim()
+        if (s.isEmpty()) return null
+        if (!s.startsWith("#")) s = "#$s"
+        val hex = s.substring(1)
+        if (!hex.matches(Regex("[0-9a-fA-F]+"))) return null
+        return when (hex.length) {
+            3 -> {
+                val r = hex[0]; val g = hex[1]; val b = hex[2]
+                "#FF$r$r$g$g$b$b".uppercase(Locale.US)
+            }
+            4 -> {
+                val a = hex[0]; val r = hex[1]; val g = hex[2]; val b = hex[3]
+                "#$a$a$r$r$g$g$b$b".uppercase(Locale.US)
+            }
+            6 -> "#FF${hex.uppercase(Locale.US)}"
+            8 -> "#${hex.uppercase(Locale.US)}"
+            else -> null
+        }
+    }
+
+    fun hexToArgb(hex: String): Long {
+        val clean = hex.removePrefix("#")
+        return clean.toLong(16)
+    }
+
+    fun argbToHex(argb: Long): String = String.format(Locale.US, "#%08X", argb and 0xFFFFFFFFL)
+
+    // Android Res_value dimension encoding.
+    const val UNIT_PX = 0
+    const val UNIT_DIP = 1
+    const val UNIT_SP = 2
+    const val UNIT_PT = 3
+    const val UNIT_IN = 4
+    const val UNIT_MM = 5
+
+    fun dimensionValue(data: Int): Float = Float.fromBits(data and 0xFFFFFF00.toInt())
+
+    fun dimensionUnit(data: Int): Int = data and 0xFF
+
+    fun unitName(unit: Int): String = when (unit) {
+        UNIT_DIP -> "dp"
+        UNIT_SP -> "sp"
+        UNIT_PT -> "pt"
+        UNIT_IN -> "in"
+        UNIT_MM -> "mm"
+        else -> "px"
+    }
+
+    fun encodeDimension(value: Float, unit: Int): Int {
+        return (value.toBits() and 0xFFFFFF00.toInt()) or (unit and 0xFF)
+    }
+
+    fun scaleDimension(data: Int, scale: Float): Int? {
+        val unit = dimensionUnit(data)
+        if (unit > 5) return null
+        val value = dimensionValue(data)
+        if (!value.isFinite()) return null
+        return encodeDimension(value * scale, unit)
+    }
+
+    fun formatDimension(data: Int): String {
+        val unit = dimensionUnit(data)
+        if (unit > 5) return "0x${Integer.toHexString(data)}"
+        return String.format(Locale.US, "%.4f%s", dimensionValue(data), unitName(unit))
+    }
+
+    fun parseDimension(text: String): Pair<Float, Int>? {
+        val match = Regex("^\\s*(-?\\d+(?:\\.\\d+)?)\\s*(dp|dip|sp|px|pt|in|mm)?\\s*$", RegexOption.IGNORE_CASE)
+            .matchEntire(text) ?: return null
+        val value = match.groupValues[1].toFloatOrNull() ?: return null
+        val unit = when (match.groupValues[2].lowercase(Locale.US)) {
+            "dp", "dip" -> UNIT_DIP
+            "sp" -> UNIT_SP
+            "pt" -> UNIT_PT
+            "in" -> UNIT_IN
+            "mm" -> UNIT_MM
+            else -> UNIT_PX
+        }
+        return value to unit
+    }
+
+    fun colorInt(hex: String): Int {
+        return try {
+            android.graphics.Color.parseColor(hex)
+        } catch (_: Exception) {
+            0xFF888888.toInt()
+        }
+    }
+
+    fun formatCount(n: Int): String = when {
+        n > 999_999 -> String.format(Locale.US, "%.1fM", n / 1_000_000.0)
+        n > 999 -> String.format(Locale.US, "%.1fK", n / 1000.0)
+        else -> n.toString()
+    }
+
+    fun clampPercent(value: Float): Int = (value * 100).roundToInt().coerceIn(0, 100)
+}
