@@ -5,6 +5,8 @@ import com.reandroid.apk.ApkModule
 import com.reandroid.apk.ResFile
 import com.reandroid.arsc.chunk.PackageBlock
 import com.reandroid.arsc.chunk.TableBlock
+import com.reandroid.dex.model.DexFile as ArscDexFile
+import com.reandroid.dex.sections.SectionType
 import com.reandroid.arsc.chunk.xml.ResXmlAttribute
 import com.reandroid.arsc.chunk.xml.ResXmlElement
 import com.reandroid.arsc.model.ResourceEntry
@@ -181,6 +183,20 @@ class ApkScanner(private val context: Context) {
                 .lowercase(Locale.US)
             item.file in popupLayouts || base in popupDrawableNames
         }
+        // Fill each node's background-drawable colours (solid/stroke/gradient)
+        // now that every drawable XML has been scanned.
+        val filledNodes = layoutNodes.map { node ->
+            val bg = node.backgroundName
+            if (bg != null && node.drawableColors.isEmpty()) {
+                val cols = xmlColors.filter { item ->
+                    item.file.substringAfterLast('/').substringBeforeLast('.')
+                        .equals(bg, ignoreCase = true)
+                }.take(6)
+                if (cols.isNotEmpty()) node.copy(drawableColors = cols) else node
+            } else {
+                node
+            }
+        }
         val nativeLibs = ArrayList<String>()
         try {
             ZipFile(working).use { zip ->
@@ -188,6 +204,56 @@ class ApkScanner(private val context: Context) {
                 while (entries.hasMoreElements()) {
                     val name = entries.nextElement().name
                     if (name.startsWith("lib/") && name.endsWith(".so")) nativeLibs.add(name)
+                }
+            }
+        } catch (_: Throwable) {
+        }
+
+        // Overlay-drawn texts (game watermark / expiry line) live as DEX
+        // string-pool entries drawn on a Canvas, not as resources.
+        var hasOverlayExpire = false
+        var hasOverlayWatermark = false
+        var overlayWatermarkText: String? = null
+        try {
+            ZipFile(working).use { zip ->
+                val entries = zip.entries()
+                while (entries.hasMoreElements()) {
+                    val entry = entries.nextElement()
+                    if (!Regex("classes\\d*\\.dex").matches(entry.name)) continue
+                    if (entry.size > 64L * 1024 * 1024) continue
+                    val bytes = try {
+                        zip.getInputStream(entry).use { it.readBytes() }
+                    } catch (_: Throwable) {
+                        continue
+                    }
+                    var dex: ArscDexFile? = null
+                    try {
+                        val dexFile = ArscDexFile.read(bytes)
+                        dex = dexFile
+                        for (layout in dexFile) {
+                            val section = layout.getSection(SectionType.STRING_ID)
+                            for (id in section) {
+                                val s = try {
+                                    id.string
+                                } catch (_: Throwable) {
+                                    null
+                                } ?: continue
+                                if (s.contains("EXPIRE", ignoreCase = true)) hasOverlayExpire = true
+                                if (appName.isNotBlank() && s.length <= 48 &&
+                                    (s == appName || s.contains(appName, ignoreCase = true))
+                                ) {
+                                    hasOverlayWatermark = true
+                                    if (overlayWatermarkText == null) overlayWatermarkText = s
+                                }
+                            }
+                        }
+                    } catch (_: Throwable) {
+                    } finally {
+                        try {
+                            dex?.close()
+                        } catch (_: Throwable) {
+                        }
+                    }
                 }
             }
         } catch (_: Throwable) {
@@ -214,7 +280,10 @@ class ApkScanner(private val context: Context) {
             popupColors = popupColors,
             popupColorNames = popupColorNames.toList(),
             nativeLibs = nativeLibs.sorted(),
-            layoutNodes = layoutNodes
+            layoutNodes = filledNodes,
+            hasOverlayExpire = hasOverlayExpire,
+            hasOverlayWatermark = hasOverlayWatermark,
+            overlayWatermarkText = overlayWatermarkText
         )
     }
 

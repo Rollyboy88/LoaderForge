@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.loaderforge.editor.core.LayoutNodeItem
 import com.loaderforge.editor.core.Utils
+import com.loaderforge.editor.core.XmlColorItem
 import com.loaderforge.editor.ui.ColorValueDialog
 import com.loaderforge.editor.ui.EditorViewModel
 import com.loaderforge.editor.ui.OpenFirstPane
@@ -106,6 +107,7 @@ fun PreviewScreen(vm: EditorViewModel) {
     val selected = nodes.firstOrNull { it.key == selectedKey }
     var showTextColor by remember { mutableStateOf(false) }
     var showBgColor by remember { mutableStateOf(false) }
+    var editDrawable by remember { mutableStateOf<com.loaderforge.editor.core.XmlColorItem?>(null) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -187,7 +189,8 @@ fun PreviewScreen(vm: EditorViewModel) {
                     vm = vm,
                     node = node,
                     onChangeTextColor = { showTextColor = true },
-                    onChangeBgColor = { showBgColor = true }
+                    onChangeBgColor = { showBgColor = true },
+                    onChangeDrawableColor = { editDrawable = it }
                 )
             }
         }
@@ -206,6 +209,17 @@ fun PreviewScreen(vm: EditorViewModel) {
                         vm.setXmlColorEdit(sel.xmlColorKey, hex, sel.textColorHex)
                 }
                 showTextColor = false
+            }
+        )
+    }
+    editDrawable?.let { entry ->
+        ColorValueDialog(
+            title = entry.attrName,
+            initial = vm.xmlColorEdits[entry.key] ?: entry.hex,
+            onDismiss = { editDrawable = null },
+            onSave = { hex ->
+                vm.setXmlColorEdit(entry.key, hex, entry.hex)
+                editDrawable = null
             }
         )
     }
@@ -239,7 +253,17 @@ private fun PreviewNode(
     val text = previewText(vm, node)
     val colorHex = previewColor(vm, node)
     val textColor = if (colorHex != null) Color(Utils.colorInt(colorHex)) else MaterialTheme.colorScheme.onSurface
-    val bgHex = node.backgroundHex
+    val solidEntry = node.drawableColors.firstOrNull { it.tag.equals("solid", ignoreCase = true) }
+    val strokeEntry = node.drawableColors.firstOrNull { it.tag.equals("stroke", ignoreCase = true) }
+    val gradEntry = node.drawableColors.firstOrNull { it.tag.equals("gradient", ignoreCase = true) }
+    val bgHex = when {
+        node.bgXmlColorKey != null -> vm.xmlColorEdits[node.bgXmlColorKey] ?: node.backgroundHex
+        solidEntry != null -> vm.xmlColorEdits[solidEntry.key] ?: solidEntry.hex
+        gradEntry != null -> vm.xmlColorEdits[gradEntry.key] ?: gradEntry.hex
+        else -> node.backgroundHex
+    }
+    val borderHex = strokeEntry?.let { vm.xmlColorEdits[it.key] ?: it.hex }
+        ?: gradEntry?.let { vm.xmlColorEdits[it.key] ?: it.hex }
     val styleFlag = vm.nodeTextStyles[node.key] ?: node.textStyleFlags
     val isButton = node.tag.equals("Button", ignoreCase = true)
     val shape = RoundedCornerShape(if (isButton) 24.dp else 10.dp)
@@ -257,8 +281,16 @@ private fun PreviewNode(
             )
             .background(bgColor, shape)
             .border(
-                if (selected) 2.dp else 1.dp,
-                if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                when {
+                    selected -> 2.dp
+                    borderHex != null -> 2.dp
+                    else -> 1.dp
+                },
+                when {
+                    selected -> MaterialTheme.colorScheme.primary
+                    borderHex != null -> Color(Utils.colorInt(borderHex))
+                    else -> MaterialTheme.colorScheme.outline
+                },
                 shape
             )
             .pointerInput(node.key) {
@@ -313,7 +345,8 @@ private fun NodeEditorPanel(
     vm: EditorViewModel,
     node: LayoutNodeItem,
     onChangeTextColor: () -> Unit,
-    onChangeBgColor: () -> Unit
+    onChangeBgColor: () -> Unit,
+    onChangeDrawableColor: (XmlColorItem) -> Unit
 ) {
     val currentText = previewText(vm, node)
     var draft by remember(node.key) { mutableStateOf(currentText) }
@@ -437,6 +470,52 @@ private fun NodeEditorPanel(
                 }
                 if (node.bgXmlColorKey != null && node.backgroundHex != null) {
                     TextButton(onClick = onChangeBgColor) { Text("Change") }
+                }
+            }
+        }
+
+        node.drawableColors.forEach { entry ->
+            val editedHex = vm.xmlColorEdits[entry.key]
+            val curHex = editedHex ?: entry.hex
+            val label = when {
+                entry.tag.equals("stroke", ignoreCase = true) -> "Border colour"
+                entry.tag.equals("solid", ignoreCase = true) -> "Background colour"
+                entry.tag.equals("gradient", ignoreCase = true) &&
+                    entry.attrName.contains("start", ignoreCase = true) -> "Gradient start colour"
+                entry.tag.equals("gradient", ignoreCase = true) -> "Gradient end colour"
+                else -> "${entry.tag} ${entry.attrName}"
+            }
+            Row(
+                Modifier.padding(top = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    Modifier
+                        .size(30.dp)
+                        .background(Color(Utils.colorInt(curHex)), CircleShape)
+                        .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
+                )
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .padding(start = 10.dp)
+                ) {
+                    Text(
+                        label,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        "${entry.file.substringAfterLast('/')} · ${curHex.uppercase(Locale.US)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                TextButton(onClick = { onChangeDrawableColor(entry) }) { Text("Change") }
+                if (editedHex != null) {
+                    TextButton(onClick = { vm.clearXmlColorEdit(entry.key) }) { Text("Reset") }
                 }
             }
         }

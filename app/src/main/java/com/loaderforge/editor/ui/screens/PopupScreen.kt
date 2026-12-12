@@ -72,6 +72,7 @@ fun PopupScreen(vm: EditorViewModel) {
     var editXmlText by remember { mutableStateOf<XmlTextItem?>(null) }
     var editResColor by remember { mutableStateOf<ColorResItem?>(null) }
     var editXmlColor by remember { mutableStateOf<XmlColorItem?>(null) }
+    var editOverlay by remember { mutableStateOf<String?>(null) }
 
     val popupXmlTexts = remember(meta) {
         meta.xmlTexts.filter { it.file in meta.popupLayouts }
@@ -182,7 +183,7 @@ fun PopupScreen(vm: EditorViewModel) {
         items(meta.popupColors, key = { "xc_" + it.key }) { item ->
             val edited = vm.xmlColorEdits[item.key]
             PopupColorRow(
-                title = "${item.file.substringAfterLast('/')} · ${item.attrName}",
+                title = "${item.file.substringAfterLast('/')} · ${item.tag} ${item.attrName}",
                 hex = edited ?: item.hex,
                 edited = edited != null,
                 onClick = { editXmlColor = item },
@@ -220,6 +221,41 @@ fun PopupScreen(vm: EditorViewModel) {
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+        }
+
+        if (meta.hasOverlayWatermark || meta.hasOverlayExpire) {
+            item {
+                SectionTitle(
+                    "Game screen overlay",
+                    "Watermark aur expiry date text ke rang — game ke andar jo dikhta hai"
+                )
+                Panel {
+                    if (meta.hasOverlayWatermark) {
+                        OverlayColorRow(
+                            label = "Watermark text",
+                            sub = meta.overlayWatermarkText ?: "Loader watermark",
+                            currentHex = vm.overlayWatermarkColor,
+                            onChange = { editOverlay = "wm" },
+                            onReset = { vm.setOverlayWatermarkColor(null) }
+                        )
+                    }
+                    if (meta.hasOverlayExpire) {
+                        OverlayColorRow(
+                            label = "Expiry date text",
+                            sub = "EXPIRE: … wali line",
+                            currentHex = vm.overlayExpiryColor,
+                            onChange = { editOverlay = "ex" },
+                            onReset = { vm.setOverlayExpiryColor(null) }
+                        )
+                    }
+                    Text(
+                        "Ye rang game screen par draw hone wale texts ke hain. Build time par code mein set hote hain.",
+                        modifier = Modifier.padding(top = 6.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         }
     }
@@ -269,6 +305,64 @@ fun PopupScreen(vm: EditorViewModel) {
                 editXmlColor = null
             }
         )
+    }
+    editOverlay?.let { which ->
+        val current = if (which == "wm") vm.overlayWatermarkColor else vm.overlayExpiryColor
+        ColorValueDialog(
+            title = if (which == "wm") "Watermark colour" else "Expiry colour",
+            initial = current ?: "#FFFFA000",
+            onDismiss = { editOverlay = null },
+            onSave = { hex ->
+                if (which == "wm") vm.setOverlayWatermarkColor(hex) else vm.setOverlayExpiryColor(hex)
+                editOverlay = null
+            }
+        )
+    }
+}
+
+@Composable
+private fun OverlayColorRow(
+    label: String,
+    sub: String,
+    currentHex: String?,
+    onChange: () -> Unit,
+    onReset: () -> Unit
+) {
+    Row(
+        Modifier.padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            Modifier
+                .size(30.dp)
+                .background(
+                    if (currentHex != null) Color(Utils.colorInt(currentHex)) else Color.Transparent,
+                    CircleShape
+                )
+                .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
+        )
+        Column(
+            Modifier
+                .weight(1f)
+                .padding(start = 10.dp)
+        ) {
+            Text(
+                label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(
+                if (currentHex != null) "$sub · ${currentHex.uppercase(Locale.US)}" else "$sub · default",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        TextButton(onClick = onChange) { Text("Change") }
+        if (currentHex != null) {
+            TextButton(onClick = onReset) { Text("Reset") }
+        }
     }
 }
 

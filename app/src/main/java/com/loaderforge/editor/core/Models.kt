@@ -82,7 +82,10 @@ data class ProjectMeta(
     val popupColors: List<XmlColorItem> = emptyList(),
     val popupColorNames: List<String> = emptyList(),
     val nativeLibs: List<String> = emptyList(),
-    val layoutNodes: List<LayoutNodeItem> = emptyList()
+    val layoutNodes: List<LayoutNodeItem> = emptyList(),
+    val hasOverlayExpire: Boolean = false,
+    val hasOverlayWatermark: Boolean = false,
+    val overlayWatermarkText: String? = null
 )
 
 data class FindReplace(
@@ -114,7 +117,8 @@ data class LayoutNodeItem(
     val heightDp: Float?,
     val marginStartDp: Float,
     val marginTopDp: Float,
-    val imageName: String?
+    val imageName: String?,
+    val drawableColors: List<XmlColorItem> = emptyList()
 ) {
     val key: String get() = "$file|$elementIndex"
 }
@@ -160,7 +164,10 @@ data class BuildRequest(
     val popupPaths: List<String> = emptyList(),
     val nodeOffsets: Map<String, Pair<Float, Float>> = emptyMap(),
     val nodeScales: Map<String, Float> = emptyMap(),
-    val nodeTextStyles: Map<String, Int> = emptyMap()
+    val nodeTextStyles: Map<String, Int> = emptyMap(),
+    val overlayWatermarkColor: String? = null,
+    val overlayExpiryColor: String? = null,
+    val overlayWatermarkText: String? = null
 )
 
 sealed interface BuildState {

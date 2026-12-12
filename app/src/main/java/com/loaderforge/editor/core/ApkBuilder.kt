@@ -125,6 +125,9 @@ class ApkBuilder(private val context: Context) {
             onProgress(0.50f, "Patching DEX strings")
             applyDexReplacements(module, effectiveReplacements, workspace, onProgress, onLog)
 
+            onProgress(0.64f, "Patching overlay colours")
+            applyOverlayColors(module, request, workspace, onLog, warnings)
+
             onProgress(0.68f, "Patching native libraries")
             applyNativeReplacements(module, effectiveReplacements, warnings, onLog)
 
@@ -932,6 +935,176 @@ class ApkBuilder(private val context: Context) {
                 dexFile.delete()
             }
         }
+    }
+
+    private fun applyOverlayColors(
+        module: ApkModule,
+        request: BuildRequest,
+        workspace: File,
+        onLog: (String) -> Unit,
+        warnings: MutableList<String>
+    ) {
+        fun colorInt(hex: String?): Int? {
+            if (hex == null) return null
+            val normalized = Utils.normalizeHex(hex) ?: return null
+            return try {
+                android.graphics.Color.parseColor(normalized)
+            } catch (_: Throwable) {
+                null
+            }
+        }
+        val watermarkInt = colorInt(request.overlayWatermarkColor)
+        val expiryInt = colorInt(request.overlayExpiryColor)
+        if (watermarkInt == null && expiryInt == null) return
+
+        val sources = module.getInputSources().filter {
+            Regex("classes\\d*\\.dex").matches(it.alias)
+        }
+        var patchedAny = false
+        val overlayRoot = File(workspace, "overlay")
+        overlayRoot.mkdirs()
+        for (source in sources) {
+            val name = source.alias
+            val bytes = try {
+                source.openStream().use { it.readBytes() }
+            } catch (_: Throwable) {
+                continue
+            }
+            val needsExpiry = expiryInt != null &&
+                containsBytes(bytes, "EXPIRE".toByteArray(Charsets.UTF_8))
+            val wmLabel = request.overlayWatermarkText
+            val needsWatermark = watermarkInt != null &&
+                (wmLabel.isNullOrBlank() || containsBytes(bytes, wmLabel.toByteArray(Charsets.UTF_8)))
+            if (!needsExpiry && !needsWatermark) continue
+
+            val dexFile = File(overlayRoot, name.replace('/', '_'))
+            dexFile.writeBytes(bytes)
+            val smaliDir = File(overlayRoot, "smali_${name.replace('/', '_')}")
+            Utils.deleteRecursively(smaliDir)
+            smaliDir.mkdirs()
+            val api = dexApiLevel(bytes)
+            try {
+                val dex = DexFileFactory.loadDexFile(dexFile, Opcodes.getDefault())
+                val options = BaksmaliOptions().apply {
+                    this.apiLevel = api
+                    this.debugInfo = true
+                    this.parameterRegisters = true
+                    this.localsDirective = true
+                    this.sequentialLabels = true
+                }
+                val ok = Baksmali.disassembleDexFile(dex, smaliDir, 2, options)
+                if (!ok) throw IllegalStateException("baksmali failed")
+                val (wmHits, exHits) = patchOverlaySmali(smaliDir.toPath(), watermarkInt, expiryInt)
+                if (wmHits == 0 && exHits == 0) continue
+                val outDex = File(overlayRoot, "out_${name.replace('/', '_')}")
+                val smaliOptions = SmaliOptions().apply {
+                    outputDexFile = outDex.absolutePath
+                    apiLevel = api
+                    jobs = 2
+                    verboseErrors = true
+                }
+                val assembled = Smali.assemble(smaliOptions, smaliDir.absolutePath)
+                if (!assembled || !outDex.isFile || outDex.length() < 64) {
+                    throw IllegalStateException("smali failed")
+                }
+                val out = ByteInputSource(outDex.readBytes(), name)
+                out.copyAttributes(source)
+                module.add(out)
+                outDex.delete()
+                patchedAny = true
+                onLog("$name: overlay colours patched (watermark $wmHits, expiry $exHits)")
+            } catch (e: Throwable) {
+                warnings.add("Could not patch overlay colours in $name: ${e.message}")
+            } finally {
+                Utils.deleteRecursively(smaliDir)
+                dexFile.delete()
+            }
+        }
+        if (!patchedAny) {
+            warnings.add("Overlay colour target not found in DEX (text may be drawn by native code)")
+        }
+    }
+
+    private fun patchOverlaySmali(
+        root: java.nio.file.Path,
+        watermarkInt: Int?,
+        expiryInt: Int?
+    ): Pair<Int, Int> {
+        var wmHits = 0
+        var exHits = 0
+        val setColorRegex = Regex("""invoke-virtual \{(\w+),\s*(\w+)\}, Landroid/graphics/Paint;->setColor\(I\)V""")
+        val stringRegex = Regex("""const-string\s+\w+,\s*"((?:[^"\\]|\\.)*)"""")
+        val constCache = HashMap<String, Regex>()
+        Files.walk(root).use { stream ->
+            stream.filter { Files.isRegularFile(it) && it.toString().endsWith(".smali") }
+                .forEach { path ->
+                    try {
+                        val text = String(Files.readAllBytes(path), Charsets.UTF_8)
+                        val lines = text.split("\n").toMutableList()
+                        var wmDone = false
+                        var exDone = false
+                        val patches = HashMap<Int, String>()
+                        for (i in lines.indices) {
+                            val m = setColorRegex.find(lines[i]) ?: continue
+                            val paint = m.groupValues[1]
+                            val colorReg = m.groupValues[2]
+                            val constRegex = constCache.getOrPut(colorReg) {
+                                Regex("""^\s*const(?:/16|/4|/high16)?\s+""" + Regex.escape(colorReg) + """,\s*(.+?)\s*$""")
+                            }
+                            var constLine = -1
+                            var j = i - 1
+                            while (j >= 0 && j >= i - 16) {
+                                if (lines[j].contains(".method")) break
+                                if (constRegex.matches(lines[j].trimEnd())) {
+                                    constLine = j
+                                    break
+                                }
+                                j--
+                            }
+                            if (constLine < 0) continue
+                            val labels = ArrayList<String>()
+                            var hasDraw = false
+                            var k = i + 1
+                            while (k < lines.size && k < i + 220) {
+                                val line = lines[k]
+                                if (line.contains(".end method")) break
+                                val sm = stringRegex.find(line)
+                                if (sm != null) labels.add(sm.groupValues[1])
+                                if (line.contains("drawText") && line.contains("$paint}")) {
+                                    hasDraw = true
+                                    break
+                                }
+                                k++
+                            }
+                            if (!hasDraw) continue
+                            val isExpiry = labels.any { it.contains("EXPIRE", ignoreCase = true) }
+                            val replacement: Pair<Int, Int>? = when {
+                                isExpiry && expiryInt != null && !exDone -> {
+                                    exDone = true
+                                    expiryInt to 1
+                                }
+                                !isExpiry && labels.isNotEmpty() && watermarkInt != null && !wmDone -> {
+                                    wmDone = true
+                                    watermarkInt to 0
+                                }
+                                else -> null
+                            } ?: continue
+                            val prefixRegex = Regex(
+                                """^(\s*const\S*\s+""" + Regex.escape(colorReg) + """,\s*).*$"""
+                            )
+                            val pm = prefixRegex.find(lines[constLine]) ?: continue
+                            patches[constLine] = pm.groupValues[1] + replacement.first.toString()
+                            if (replacement.second == 1) exHits++ else wmHits++
+                        }
+                        if (patches.isNotEmpty()) {
+                            for ((idx, newLine) in patches) lines[idx] = newLine
+                            Files.write(path, lines.joinToString("\n").toByteArray(Charsets.UTF_8))
+                        }
+                    } catch (_: Throwable) {
+                    }
+                }
+        }
+        return wmHits to exHits
     }
 
     private fun patchDexStrings(

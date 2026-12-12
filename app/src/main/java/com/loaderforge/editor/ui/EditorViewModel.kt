@@ -52,6 +52,10 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         private set
     var nodeTextStyles by mutableStateOf<Map<String, Int>>(emptyMap())
         private set
+    var overlayWatermarkColor by mutableStateOf<String?>(null)
+        private set
+    var overlayExpiryColor by mutableStateOf<String?>(null)
+        private set
     var resizeImages by mutableStateOf(true)
     var signing by mutableStateOf(SigningOptions())
     var message by mutableStateOf<String?>(null)
@@ -134,7 +138,17 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         nodeOffsets = emptyMap()
         nodeScales = emptyMap()
         nodeTextStyles = emptyMap()
+        overlayWatermarkColor = null
+        overlayExpiryColor = null
         resizeImages = true
+    }
+
+    fun setOverlayWatermarkColor(hex: String?) {
+        overlayWatermarkColor = hex?.let { Utils.normalizeHex(it) }
+    }
+
+    fun setOverlayExpiryColor(hex: String?) {
+        overlayExpiryColor = hex?.let { Utils.normalizeHex(it) }
     }
 
     fun setNodeOffset(key: String, dxDp: Float, dyDp: Float) {
@@ -453,7 +467,10 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             popupPaths = current.popupLayouts,
             nodeOffsets = nodeOffsets,
             nodeScales = nodeScales,
-            nodeTextStyles = nodeTextStyles
+            nodeTextStyles = nodeTextStyles,
+            overlayWatermarkColor = overlayWatermarkColor,
+            overlayExpiryColor = overlayExpiryColor,
+            overlayWatermarkText = current.overlayWatermarkText
         )
         buildLog.clear()
         buildLog.add("Building ${current.sourceApk.name}")
