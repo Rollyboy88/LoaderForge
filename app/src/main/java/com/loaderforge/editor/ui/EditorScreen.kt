@@ -30,15 +30,30 @@ import com.loaderforge.editor.ui.screens.ColorScreen
 import com.loaderforge.editor.ui.screens.LinksScreen
 import com.loaderforge.editor.ui.screens.MediaScreen
 import com.loaderforge.editor.ui.screens.OpenScreen
+import com.loaderforge.editor.ui.screens.PopupScreen
 import com.loaderforge.editor.ui.screens.TextScreen
-
-private val tabs = listOf("Open", "Brand", "Text", "Colours", "Media", "Links", "Build")
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EditorScreen(vm: EditorViewModel) {
     val snackbar = remember { SnackbarHostState() }
-    var tab by rememberSaveable { mutableIntStateOf(0) }
+    var tabKey by rememberSaveable { mutableStateOf("Open") }
+    val hasPopup = vm.meta?.popupLayouts?.isNotEmpty() == true
+    val tabs = buildList {
+        add("Open")
+        add("Brand")
+        add("Text")
+        add("Colours")
+        add("Media")
+        if (hasPopup) add("Popup")
+        add("All")
+        add("Build")
+    }
+    val tabIndex = tabs.indexOf(tabKey).coerceAtLeast(0)
+
+    LaunchedEffect(tabs) {
+        if (tabKey !in tabs) tabKey = "Open"
+    }
 
     val message = vm.message
     LaunchedEffect(message) {
@@ -80,27 +95,28 @@ fun EditorScreen(vm: EditorViewModel) {
                 .padding(padding)
         ) {
             ScrollableTabRow(
-                selectedTabIndex = tab,
+                selectedTabIndex = tabIndex,
                 edgePadding = 8.dp,
                 containerColor = MaterialTheme.colorScheme.background,
                 contentColor = MaterialTheme.colorScheme.primary
             ) {
-                tabs.forEachIndexed { index, title ->
+                tabs.forEach { title ->
                     Tab(
-                        selected = tab == index,
-                        onClick = { tab = index },
+                        selected = tabKey == title,
+                        onClick = { tabKey = title },
                         text = { Text(title) }
                     )
                 }
             }
             Box(Modifier.weight(1f)) {
-                when (tab) {
-                    0 -> OpenScreen(vm)
-                    1 -> BrandScreen(vm)
-                    2 -> TextScreen(vm)
-                    3 -> ColorScreen(vm)
-                    4 -> MediaScreen(vm)
-                    5 -> LinksScreen(vm)
+                when (tabKey) {
+                    "Open" -> OpenScreen(vm)
+                    "Brand" -> BrandScreen(vm)
+                    "Text" -> TextScreen(vm)
+                    "Colours" -> ColorScreen(vm)
+                    "Media" -> MediaScreen(vm)
+                    "Popup" -> PopupScreen(vm)
+                    "All" -> LinksScreen(vm)
                     else -> BuildScreen(vm)
                 }
             }

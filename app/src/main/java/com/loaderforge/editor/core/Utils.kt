@@ -14,6 +14,24 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 object Utils {
+    fun countByteOccurrences(haystack: ByteArray, needle: ByteArray): Int {
+        if (needle.isEmpty() || needle.size > haystack.size) return 0
+        var count = 0
+        var i = 0
+        val last = haystack.size - needle.size
+        outer@ while (i <= last) {
+            for (j in needle.indices) {
+                if (haystack[i + j] != needle[j]) {
+                    i++
+                    continue@outer
+                }
+            }
+            count++
+            i += needle.size
+        }
+        return count
+    }
+
     fun humanSize(bytes: Long): String {
         if (bytes < 1024) return "$bytes B"
         val kb = bytes / 1024.0

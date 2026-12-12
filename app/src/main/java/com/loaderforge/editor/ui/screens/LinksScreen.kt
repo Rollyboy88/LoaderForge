@@ -14,6 +14,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -44,9 +45,11 @@ fun LinksScreen(vm: EditorViewModel) {
     }
     var oldValue by rememberSaveable { mutableStateOf("") }
     var newValue by rememberSaveable { mutableStateOf("") }
+    var inStrings by rememberSaveable { mutableStateOf(true) }
     var inDex by rememberSaveable { mutableStateOf(true) }
     var inAssets by rememberSaveable { mutableStateOf(true) }
     var inXml by rememberSaveable { mutableStateOf(true) }
+    var inNative by rememberSaveable { mutableStateOf(true) }
     var query by rememberSaveable { mutableStateOf("") }
 
     val urls = meta.urls.filter {
@@ -60,8 +63,48 @@ fun LinksScreen(vm: EditorViewModel) {
     ) {
         item {
             SectionTitle(
-                "Find & replace",
-                "Panel URLs, API hosts, keys, text — DEX, assets and XML"
+                "Package name",
+                "Blank = same package. New name = new app (fresh install, signing update nahi hoga)"
+            )
+            Panel {
+                Text(
+                    "Old package",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    meta.packageName,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                OutlinedTextField(
+                    value = vm.newPackageName,
+                    onValueChange = { vm.newPackageName = it.trim() },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp),
+                    label = { Text("New package name (optional)") },
+                    placeholder = { Text(meta.packageName) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp)
+                )
+                if (vm.newPackageName.isNotEmpty() && vm.newPackageName != meta.packageName) {
+                    TextButton(onClick = { vm.newPackageName = "" }) {
+                        Text("Keep old package")
+                    }
+                }
+                Text(
+                    "Example: com.myloader.app — authorities aur DEX/assets mein purana package apne aap badal jayega.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        item {
+            SectionTitle(
+                "All changes — Find & replace everywhere",
+                "Panel URL, brand name, ESP title, koi bhi text — har jagah se badlo"
             )
             Panel {
                 OutlinedTextField(
@@ -82,12 +125,34 @@ fun LinksScreen(vm: EditorViewModel) {
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp)
                 )
+                OutlinedButton(
+                    onClick = { vm.searchEverywhere(oldValue) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp),
+                    enabled = oldValue.length >= 2
+                ) { Text("Search everywhere") }
+                val hits = vm.allHits
+                if (hits != null && hits.query == oldValue.trim()) {
+                    Text(
+                        "Found “${hits.query}”: strings ${hits.stringHits} · layout ${hits.xmlHits} · " +
+                            "DEX ${hits.dexHits} · assets ${hits.assetHits} · native .so ${hits.nativeHits}",
+                        modifier = Modifier.padding(top = 6.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                TargetRow("String resources", inStrings) { inStrings = it }
                 TargetRow("DEX classes", inDex) { inDex = it }
                 TargetRow("Assets / text files", inAssets) { inAssets = it }
                 TargetRow("Layouts / XML", inXml) { inXml = it }
+                TargetRow("Native libraries (.so)", inNative) { inNative = it }
                 Button(
                     onClick = {
-                        if (vm.addReplacement(oldValue, newValue, inDex, inAssets, inXml)) {
+                        if (vm.addEverywhereReplacement(
+                                oldValue, newValue, inStrings, inDex, inAssets, inXml, inNative
+                            )
+                        ) {
                             oldValue = ""
                             newValue = ""
                         }
@@ -98,7 +163,8 @@ fun LinksScreen(vm: EditorViewModel) {
                     enabled = oldValue.isNotBlank() && oldValue != newValue
                 ) { Text("Add replacement") }
                 Text(
-                    "Same-length DEX strings are patched directly. Different lengths rebuild the DEX with smali (slower, still on-device).",
+                    "Tip: brand badalna hai to Find mein purana naam (jaise BEAT LOADER) daalo — strings, popup title, " +
+                        "ESP watermark (DEX) sab badal jayega. Native .so mein sirf chhota ya barabar lamba replacement lagta hai.",
                     modifier = Modifier.padding(top = 6.dp),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant

@@ -39,6 +39,10 @@ class ApkBuilder(private val context: Context) {
 
     data class Result(val output: File, val warnings: List<String>)
 
+    private companion object {
+        val PACKAGE_REGEX = Regex("^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$")
+    }
+
     fun build(
         request: BuildRequest,
         onProgress: (Float, String) -> Unit,
@@ -70,12 +74,31 @@ class ApkBuilder(private val context: Context) {
             val pkg = table.pickOne()
                 ?: throw IllegalStateException("No package found")
             minSdk = manifest.minSdkVersion ?: 24
+            val oldPackage = manifest.packageName ?: pkg.name ?: ""
+            val newPackage = request.newPackageName?.trim()
+                ?.takeIf { it.isNotEmpty() && it != oldPackage }
+            if (newPackage != null && !PACKAGE_REGEX.matches(newPackage)) {
+                throw IllegalArgumentException("Invalid package name: $newPackage")
+            }
+            // A package rename also rewrites the old package text in DEX,
+            // assets, string resources and native libraries.
+            val effectiveReplacements = if (newPackage != null && oldPackage.isNotEmpty()) {
+                request.replacements + FindReplace(oldPackage, newPackage, true, true, true, true, true)
+            } else {
+                request.replacements
+            }
 
-            onProgress(0.08f, "Applying app name")
+            onProgress(0.06f, "Applying app name")
             applyAppName(manifest, pkg, request.appName)
+
+            if (newPackage != null) {
+                onProgress(0.09f, "Renaming package")
+                applyPackageRename(manifest, pkg, oldPackage, newPackage, warnings)
+            }
 
             onProgress(0.12f, "Applying strings")
             applyStringEdits(pkg, request.stringEdits, request.appName, warnings)
+            applyStringResourceReplacements(pkg, effectiveReplacements, onLog)
 
             onProgress(0.16f, "Applying colours")
             applyColorEdits(pkg, request.colorEdits, warnings)
@@ -86,16 +109,19 @@ class ApkBuilder(private val context: Context) {
             }
 
             onProgress(0.24f, "Editing layouts and XML")
-            applyXmlChanges(module, pkg, request, warnings)
+            applyXmlChanges(module, pkg, request, effectiveReplacements, warnings)
 
             onProgress(0.42f, "Replacing images and fonts")
             applyFileReplacements(module, request.imageReplacements, request.fontReplacements, request.resizeImages, warnings)
 
             onProgress(0.50f, "Patching DEX strings")
-            applyDexReplacements(module, request.replacements, workspace, onProgress, onLog)
+            applyDexReplacements(module, effectiveReplacements, workspace, onProgress, onLog)
+
+            onProgress(0.68f, "Patching native libraries")
+            applyNativeReplacements(module, effectiveReplacements, warnings, onLog)
 
             onProgress(0.72f, "Patching asset files")
-            applyAssetReplacements(module, request.replacements, onLog)
+            applyAssetReplacements(module, effectiveReplacements, onLog)
 
             onProgress(0.78f, "Writing unsigned APK")
             module.setApkSignatureBlock(null)
@@ -247,9 +273,13 @@ class ApkBuilder(private val context: Context) {
         module: ApkModule,
         pkg: PackageBlock,
         request: BuildRequest,
+        effectiveReplacements: List<FindReplace>,
         warnings: MutableList<String>
     ) {
-        val replacements = request.replacements.filter { it.inXml }
+        val replacements = effectiveReplacements.filter { it.inXml }
+        val popupPaths = request.popupPaths.toHashSet()
+        val popupActive = request.popupPaths.isNotEmpty() &&
+            (request.popupWidthScale != 1f || request.popupHeightScale != 1f)
         val resFiles = module.listResFiles()
         for (resFile in resFiles) {
             val path = resFile.filePath ?: continue
@@ -293,11 +323,18 @@ class ApkBuilder(private val context: Context) {
                             }
                         }
 
-                        if (request.uiScale != 1f) {
+                        val scale = when {
+                            popupActive && path in popupPaths -> popupScaleFor(
+                                name, request.popupWidthScale, request.popupHeightScale
+                            )
+                            request.uiScale != 1f -> request.uiScale
+                            else -> 1f
+                        }
+                        if (scale != 1f) {
                             try {
                                 if (attr.dataType == DataType.DIMENSION) {
                                     val raw = attr.data
-                                    val scaled = Utils.scaleDimension(raw, request.uiScale)
+                                    val scaled = Utils.scaleDimension(raw, scale)
                                     if (scaled != null) {
                                         attr.setTypeAndData(DataType.DIMENSION, scaled)
                                         modified = true
@@ -353,13 +390,18 @@ class ApkBuilder(private val context: Context) {
                             }
                         }
                     }
-                    if (hasText && request.textStyle in 0..3) {
+                    val effectiveStyle = if (path in popupPaths && request.popupTextStyle in 0..3) {
+                        request.popupTextStyle
+                    } else {
+                        request.textStyle
+                    }
+                    if (hasText && effectiveStyle in 0..3) {
                         try {
                             val styleAttr = element.getOrCreateAndroidAttribute(
                                 "textStyle",
                                 0x01010097
                             )
-                            styleAttr.setTypeAndData(DataType.DEC, request.textStyle)
+                            styleAttr.setTypeAndData(DataType.DEC, effectiveStyle)
                             modified = true
                         } catch (e: Throwable) {
                             warnings.add("Could not set textStyle in $path (${e.message})")
@@ -385,6 +427,158 @@ class ApkBuilder(private val context: Context) {
                 if (modified) {
                     warnings.add("Could not rebuild XML: $path (${e.message})")
                 }
+            }
+        }
+    }
+
+    private fun popupScaleFor(name: String, widthScale: Float, heightScale: Float): Float {
+        val n = name.lowercase(Locale.US)
+        val avg = (widthScale + heightScale) / 2f
+        return when {
+            n.contains("width") || n.endsWith("start") || n.endsWith("end") ||
+                n.contains("left") || n.contains("right") -> widthScale
+            n.contains("height") || n.contains("top") || n.contains("bottom") -> heightScale
+            n == "textsize" -> avg
+            n.contains("padding") || n.contains("margin") || n.contains("radius") ||
+                n.contains("elevation") -> avg
+            else -> widthScale
+        }
+    }
+
+    private fun applyPackageRename(
+        manifest: AndroidManifestBlock,
+        pkg: PackageBlock,
+        oldPackage: String,
+        newPackage: String,
+        warnings: MutableList<String>
+    ) {
+        try {
+            manifest.setPackageName(newPackage)
+            pkg.setName(newPackage)
+        } catch (e: Throwable) {
+            warnings.add("Could not rename package in manifest/resources: ${e.message}")
+            return
+        }
+        // Provider authorities and permission names embed the old package.
+        val root = try {
+            manifest.documentElement
+        } catch (_: Throwable) {
+            null
+        } ?: return
+        var changed = 0
+        fun walkManifest(element: ResXmlElement) {
+            val attrs = element.attributes
+            while (attrs.hasNext()) {
+                val attr = attrs.next() ?: continue
+                val value = try {
+                    attr.valueString
+                } catch (_: Throwable) {
+                    null
+                } ?: continue
+                if (value.contains(oldPackage)) {
+                    try {
+                        attr.setDataAsString(value.replace(oldPackage, newPackage))
+                        changed++
+                    } catch (_: Throwable) {
+                    }
+                }
+            }
+            val children = element.iterator()
+            while (children.hasNext()) {
+                val node = children.next()
+                if (node is ResXmlElement) walkManifest(node)
+            }
+        }
+        walkManifest(root)
+        if (changed > 0) {
+            warnings.add("Package rename updated $changed manifest value(s) containing $oldPackage")
+        }
+    }
+
+    private fun applyStringResourceReplacements(
+        pkg: PackageBlock,
+        replacements: List<FindReplace>,
+        onLog: (String) -> Unit
+    ) {
+        val active = replacements.filter { it.inStrings && it.old.isNotEmpty() }
+        if (active.isEmpty()) return
+        var hits = 0
+        try {
+            val iterator = pkg.getResources("string")
+            while (iterator.hasNext()) {
+                val resource = iterator.next() ?: continue
+                val entries = resource.iterator(false)
+                while (entries.hasNext()) {
+                    val entry = entries.next() ?: continue
+                    try {
+                        val type = entry.valueType
+                        if (type != null && type != DataType.STRING) continue
+                        val value = entry.dataAsString ?: continue
+                        var next = value
+                        for (r in active) {
+                            if (next.contains(r.old)) next = next.replace(r.old, r.new)
+                        }
+                        if (next != value) {
+                            entry.setDataAsString(next)
+                            hits++
+                        }
+                    } catch (_: Throwable) {
+                    }
+                }
+            }
+        } catch (_: Throwable) {
+        }
+        if (hits > 0) onLog("Replaced text in $hits string resource(s)")
+    }
+
+    private fun applyNativeReplacements(
+        module: ApkModule,
+        replacements: List<FindReplace>,
+        warnings: MutableList<String>,
+        onLog: (String) -> Unit
+    ) {
+        val active = replacements.filter { it.inNative && it.old.isNotEmpty() }
+        if (active.isEmpty()) return
+        for (source in module.getInputSources()) {
+            val path = source.alias
+            if (!path.startsWith("lib/") || !path.endsWith(".so")) continue
+            val bytes = try {
+                source.openStream().use { it.readBytes() }
+            } catch (_: Throwable) {
+                continue
+            }
+            var out = bytes
+            var hits = 0
+            for (r in active) {
+                val oldBytes = r.old.toByteArray(Charsets.UTF_8)
+                val newBytes = r.new.toByteArray(Charsets.UTF_8)
+                if (Utils.countByteOccurrences(out, oldBytes) == 0) continue
+                if (newBytes.size > oldBytes.size) {
+                    warnings.add(
+                        "Native lib ${path.substringAfterLast('/')}: replacement longer than " +
+                            "'${r.old}' skipped (${newBytes.size} > ${oldBytes.size} bytes)"
+                    )
+                    continue
+                }
+                // Same-length in-place patch: pad the tail with NULs so the
+                // ELF string table offsets stay valid.
+                val padded = newBytes + ByteArray(oldBytes.size - newBytes.size)
+                val copy = out.copyOf()
+                var pos = 0
+                while (pos <= copy.size - oldBytes.size) {
+                    val found = indexOfBytes(copy, oldBytes, pos)
+                    if (found < 0) break
+                    System.arraycopy(padded, 0, copy, found, padded.size)
+                    hits++
+                    pos = found + oldBytes.size
+                }
+                out = copy
+            }
+            if (hits > 0) {
+                val replacement = ByteInputSource(out, path)
+                replacement.copyAttributes(source)
+                module.add(replacement)
+                onLog("${path.substringAfterLast('/')}: replaced $hits native string(s)")
             }
         }
     }

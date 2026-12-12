@@ -10,6 +10,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.loaderforge.editor.core.ApkBuilder
 import com.loaderforge.editor.core.ApkScanner
+import com.loaderforge.editor.core.AllHits
 import com.loaderforge.editor.core.BuildRequest
 import com.loaderforge.editor.core.BuildState
 import com.loaderforge.editor.core.FindReplace
@@ -22,6 +23,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.Locale
+import java.util.zip.ZipFile
 
 class EditorViewModel(application: Application) : AndroidViewModel(application) {
     private val scanner = ApkScanner(application)
@@ -38,6 +40,12 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     var outputName by mutableStateOf("")
     var uiScale by mutableStateOf(1f)
     var textStyle by mutableStateOf(-1)
+    var popupTextStyle by mutableStateOf(-1)
+    var popupWidthScale by mutableStateOf(1f)
+    var popupHeightScale by mutableStateOf(1f)
+    var newPackageName by mutableStateOf("")
+    var allHits by mutableStateOf<AllHits?>(null)
+        private set
     var resizeImages by mutableStateOf(true)
     var signing by mutableStateOf(SigningOptions())
     var message by mutableStateOf<String?>(null)
@@ -112,6 +120,11 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         replacements = emptyList()
         uiScale = 1f
         textStyle = -1
+        popupTextStyle = -1
+        popupWidthScale = 1f
+        popupHeightScale = 1f
+        newPackageName = ""
+        allHits = null
         resizeImages = true
     }
 
@@ -190,6 +203,88 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val item = FindReplace(old, new, dex, assets, xml)
         replacements = replacements.filterNot { it.old == old && it.new == new && it.inDex == dex && it.inAssets == assets && it.inXml == xml } + item
         return true
+    }
+
+    fun addEverywhereReplacement(
+        old: String,
+        new: String,
+        strings: Boolean,
+        dex: Boolean,
+        assets: Boolean,
+        xml: Boolean,
+        native: Boolean
+    ): Boolean {
+        if (old.isEmpty()) {
+            message = "Enter the text to find"
+            return false
+        }
+        if (old == new) {
+            message = "Old and new text are identical"
+            return false
+        }
+        if (!strings && !dex && !assets && !xml && !native) {
+            message = "Select at least one target"
+            return false
+        }
+        val item = FindReplace(old, new, dex, assets, xml, strings, native)
+        replacements = replacements.filterNot {
+            it.old == old && it.new == new && it.inDex == dex && it.inAssets == assets &&
+                it.inXml == xml && it.inStrings == strings && it.inNative == native
+        } + item
+        return true
+    }
+
+    fun searchEverywhere(query: String) {
+        val current = meta ?: return
+        val q = query.trim()
+        if (q.length < 2) {
+            message = "Type at least 2 characters to search"
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            var stringHits = 0
+            var xmlHits = 0
+            try {
+                stringHits = current.strings.count { it.value.contains(q) }
+                xmlHits = current.xmlTexts.count { it.value.contains(q) }
+            } catch (_: Throwable) {
+            }
+            var dexHits = 0
+            var assetHits = 0
+            var nativeHits = 0
+            try {
+                val needle = q.toByteArray(Charsets.UTF_8)
+                ZipFile(current.workingApk).use { zip ->
+                    val entries = zip.entries()
+                    while (entries.hasMoreElements()) {
+                        val entry = entries.nextElement()
+                        if (entry.isDirectory) continue
+                        val name = entry.name
+                        if (name.startsWith("META-INF/") || name == "resources.arsc" ||
+                            name == "AndroidManifest.xml"
+                        ) {
+                            continue
+                        }
+                        val isDex = Regex("classes\\d*\\.dex").matches(name)
+                        val isNative = name.startsWith("lib/") && name.endsWith(".so")
+                        if (!isDex && !isNative && !Utils.isTextAsset(name)) continue
+                        if (entry.size > 64L * 1024 * 1024) continue
+                        try {
+                            val bytes = zip.getInputStream(entry).use { it.readBytes() }
+                            val hits = Utils.countByteOccurrences(bytes, needle)
+                            when {
+                                isDex -> dexHits += hits
+                                isNative -> nativeHits += hits
+                                else -> assetHits += hits
+                            }
+                        } catch (_: Throwable) {
+                        }
+                    }
+                }
+            } catch (_: Throwable) {
+            }
+            allHits = AllHits(q, stringHits, xmlHits, dexHits, assetHits, nativeHits)
+        }
     }
 
     fun removeReplacement(index: Int) {
@@ -297,6 +392,13 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             message = "Output cannot overwrite the working copy"
             return
         }
+        val requestedPackage = newPackageName.trim()
+        if (requestedPackage.isNotEmpty() && requestedPackage != current.packageName &&
+            !Regex("^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+\$").matches(requestedPackage)
+        ) {
+            message = "Invalid package name (e.g. com.my.loader)"
+            return
+        }
         val request = BuildRequest(
             inputApk = current.workingApk,
             outputApk = output,
@@ -311,7 +413,14 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             uiScale = uiScale,
             resizeImages = resizeImages,
             signing = signing,
-            textStyle = textStyle
+            textStyle = textStyle,
+            newPackageName = requestedPackage.takeIf {
+                it.isNotEmpty() && it != current.packageName
+            },
+            popupWidthScale = popupWidthScale,
+            popupHeightScale = popupHeightScale,
+            popupTextStyle = popupTextStyle,
+            popupPaths = current.popupLayouts
         )
         buildLog.clear()
         buildLog.add("Building ${current.sourceApk.name}")

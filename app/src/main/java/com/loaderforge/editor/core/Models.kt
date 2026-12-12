@@ -76,7 +76,12 @@ data class ProjectMeta(
     val xmlTexts: List<XmlTextItem>,
     val xmlColors: List<XmlColorItem>,
     val urls: List<UrlHit>,
-    val dexFiles: List<String>
+    val dexFiles: List<String>,
+    val popupLayouts: List<String> = emptyList(),
+    val popupStrings: List<StringResItem> = emptyList(),
+    val popupColors: List<XmlColorItem> = emptyList(),
+    val popupColorNames: List<String> = emptyList(),
+    val nativeLibs: List<String> = emptyList()
 )
 
 data class FindReplace(
@@ -84,7 +89,18 @@ data class FindReplace(
     val new: String,
     val inDex: Boolean = true,
     val inAssets: Boolean = true,
-    val inXml: Boolean = true
+    val inXml: Boolean = true,
+    val inStrings: Boolean = true,
+    val inNative: Boolean = true
+)
+
+data class AllHits(
+    val query: String,
+    val stringHits: Int,
+    val xmlHits: Int,
+    val dexHits: Int,
+    val assetHits: Int,
+    val nativeHits: Int
 )
 
 enum class KeyMode { BUILT_IN, CUSTOM }
@@ -111,7 +127,12 @@ data class BuildRequest(
     val uiScale: Float,
     val resizeImages: Boolean,
     val signing: SigningOptions,
-    val textStyle: Int = -1
+    val textStyle: Int = -1,
+    val newPackageName: String? = null,
+    val popupWidthScale: Float = 1f,
+    val popupHeightScale: Float = 1f,
+    val popupTextStyle: Int = -1,
+    val popupPaths: List<String> = emptyList()
 )
 
 sealed interface BuildState {

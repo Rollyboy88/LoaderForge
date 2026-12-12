@@ -4,6 +4,7 @@ import android.content.Context
 import com.reandroid.apk.ApkModule
 import com.reandroid.apk.ResFile
 import com.reandroid.arsc.chunk.PackageBlock
+import com.reandroid.arsc.chunk.TableBlock
 import com.reandroid.arsc.chunk.xml.ResXmlAttribute
 import com.reandroid.arsc.chunk.xml.ResXmlElement
 import com.reandroid.arsc.model.ResourceEntry
@@ -35,6 +36,9 @@ class ApkScanner(private val context: Context) {
         val fonts = LinkedHashMap<String, FontResItem>()
         val xmlTexts = ArrayList<XmlTextItem>()
         val xmlColors = ArrayList<XmlColorItem>()
+        val refStringsByFile = HashMap<String, LinkedHashSet<String>>()
+        val refDrawablesByFile = HashMap<String, LinkedHashSet<String>>()
+        val refColorsByFile = HashMap<String, LinkedHashSet<String>>()
         var appName = ""
         var packageName = ""
         var versionName = ""
@@ -102,6 +106,7 @@ class ApkScanner(private val context: Context) {
                         while (attrs.hasNext()) {
                             val attr = attrs.next() ?: continue
                             collectXmlAttribute(path, myIndex, tag, attr, xmlTexts, xmlColors)
+                            collectReference(path, attr, table, refStringsByFile, refDrawablesByFile, refColorsByFile)
                         }
                         val children = element.iterator()
                         while (children.hasNext()) {
@@ -125,6 +130,60 @@ class ApkScanner(private val context: Context) {
         val dexFiles = ArrayList<String>()
         val urls = scanZipUrls(working, strings.values.map { it.value }, dexFiles)
 
+        // Popup / floating menu detection: layouts whose name or referenced
+        // strings look like a game popup, floating window or ESP menu.
+        val popupKeywords = listOf(
+            "float", "popup", "menu", "esp", "overlay", "dialog", "panel", "sheet", "window"
+        )
+        val popupLayouts = ArrayList<String>()
+        for ((file, names) in refStringsByFile) {
+            val lowerFile = file.lowercase(Locale.US)
+            val isLayout = lowerFile.startsWith("res/layout")
+            val byName = popupKeywords.any { lowerFile.contains(it) }
+            val byRefs = names.any { n -> popupKeywords.any { n.lowercase(Locale.US).contains(it) } }
+            if (isLayout && (byName || byRefs) && file !in popupLayouts) popupLayouts.add(file)
+        }
+        // Layouts with float/popup keywords in their file name but no string refs.
+        for (file in xmlPaths) {
+            val lowerFile = file.lowercase(Locale.US)
+            if (lowerFile.startsWith("res/layout") && lowerFile.endsWith(".xml") &&
+                listOf("float", "popup", "overlay").any { lowerFile.contains(it) } &&
+                file !in popupLayouts
+            ) {
+                popupLayouts.add(file)
+            }
+        }
+        val popupStringNames = LinkedHashSet<String>()
+        val popupDrawableNames = LinkedHashSet<String>()
+        val popupColorNames = LinkedHashSet<String>()
+        for (file in popupLayouts) {
+            refStringsByFile[file]?.let { popupStringNames.addAll(it) }
+            refDrawablesByFile[file]?.let { popupDrawableNames.addAll(it) }
+            refColorsByFile[file]?.let { popupColorNames.addAll(it) }
+        }
+        val popupStrings = popupStringNames.mapNotNull { strings[it] }
+            .sortedWith(
+                compareByDescending<StringResItem> {
+                    if (it.name.lowercase(Locale.US).contains("title")) 1 else 0
+                }.thenBy { it.name.lowercase(Locale.US) }
+            )
+        val popupColors = xmlColors.filter { item ->
+            val base = item.file.substringAfterLast('/').substringBeforeLast('.')
+                .lowercase(Locale.US)
+            item.file in popupLayouts || base in popupDrawableNames
+        }
+        val nativeLibs = ArrayList<String>()
+        try {
+            ZipFile(working).use { zip ->
+                val entries = zip.entries()
+                while (entries.hasMoreElements()) {
+                    val name = entries.nextElement().name
+                    if (name.startsWith("lib/") && name.endsWith(".so")) nativeLibs.add(name)
+                }
+            }
+        } catch (_: Throwable) {
+        }
+
         return ProjectMeta(
             sourceApk = source,
             workingApk = working,
@@ -140,8 +199,75 @@ class ApkScanner(private val context: Context) {
             xmlTexts = xmlTexts,
             xmlColors = xmlColors,
             urls = urls,
-            dexFiles = dexFiles
+            dexFiles = dexFiles,
+            popupLayouts = popupLayouts.sorted(),
+            popupStrings = popupStrings,
+            popupColors = popupColors,
+            popupColorNames = popupColorNames.toList(),
+            nativeLibs = nativeLibs.sorted()
         )
+    }
+
+    private fun collectReference(
+        file: String,
+        attr: ResXmlAttribute,
+        table: TableBlock,
+        refStrings: MutableMap<String, LinkedHashSet<String>>,
+        refDrawables: MutableMap<String, LinkedHashSet<String>>,
+        refColors: MutableMap<String, LinkedHashSet<String>>
+    ) {
+        try {
+            val raw = try {
+                attr.valueString
+            } catch (_: Throwable) {
+                null
+            }
+            if (!raw.isNullOrBlank()) {
+                when {
+                    raw.startsWith("@string/") -> refStrings.getOrPut(file) { LinkedHashSet() }
+                        .add(raw.substringAfter('/'))
+                    raw.startsWith("@drawable/") -> refDrawables.getOrPut(file) { LinkedHashSet() }
+                        .add(raw.substringAfter('/'))
+                    raw.startsWith("@color/") -> refColors.getOrPut(file) { LinkedHashSet() }
+                        .add(raw.substringAfter('/'))
+                }
+            }
+            val type = try {
+                attr.dataType
+            } catch (_: Throwable) {
+                null
+            }
+            if (type == DataType.REFERENCE || type == DataType.DYNAMIC_REFERENCE) {
+                val resId = try {
+                    attr.data
+                } catch (_: Throwable) {
+                    0
+                }
+                if (resId != 0) {
+                    val entry = try {
+                        table.getResource(resId)
+                    } catch (_: Throwable) {
+                        null
+                    }
+                    val resName = try {
+                        entry?.name
+                    } catch (_: Throwable) {
+                        null
+                    } ?: return
+                    val resType = try {
+                        entry?.type
+                    } catch (_: Throwable) {
+                        null
+                    }
+                    when (resType) {
+                        "string" -> refStrings.getOrPut(file) { LinkedHashSet() }.add(resName)
+                        "drawable" -> refDrawables.getOrPut(file) { LinkedHashSet() }.add(resName)
+                        "color" -> refColors.getOrPut(file) { LinkedHashSet() }.add(resName)
+                    }
+                }
+            }
+        } catch (_: Throwable) {
+        }
     }
 
     private fun readStrings(pkg: PackageBlock, out: MutableMap<String, StringResItem>) {
