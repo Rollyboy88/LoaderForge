@@ -272,7 +272,7 @@ class ApkBuilder(private val context: Context) {
                             val normalized = Utils.normalizeHex(colorEdit)
                             if (normalized != null) {
                                 try {
-                                    attr.setDataAsColor(AndroidColor.parseHex(normalized))
+                                    setXmlColor(attr, normalized)
                                     modified = true
                                 } catch (_: Throwable) {
                                     warnings.add("Invalid XML colour: $colorEdit ($path)")
@@ -286,7 +286,7 @@ class ApkBuilder(private val context: Context) {
                                     val raw = attr.data
                                     val scaled = Utils.scaleDimension(raw, request.uiScale)
                                     if (scaled != null) {
-                                        attr.setDataAsRaw(DataType.DIMENSION, scaled)
+                                        attr.setTypeAndData(DataType.DIMENSION, scaled)
                                         modified = true
                                     }
                                 }
@@ -317,7 +317,7 @@ class ApkBuilder(private val context: Context) {
                                         modified = true
                                     }
                                 }
-                            } else if (type == DataType.COLOR) {
+                            } else if (type != null && type.isColor) {
                                 val current = try {
                                     attr.valueString
                                 } catch (_: Throwable) {
@@ -329,7 +329,7 @@ class ApkBuilder(private val context: Context) {
                                             val normalized = Utils.normalizeHex(r.new)
                                             if (normalized != null) {
                                                 try {
-                                                    attr.setDataAsColor(AndroidColor.parseHex(normalized))
+                                                    setXmlColor(attr, normalized)
                                                     modified = true
                                                 } catch (_: Throwable) {
                                                 }
@@ -353,7 +353,7 @@ class ApkBuilder(private val context: Context) {
                     doc.writeBytes(bytes)
                     val oldSource = module.getZipEntryMap().getInputSource(path)
                     val source = ByteInputSource(bytes.toByteArray(), path)
-                    source.copyAttributes(oldSource)
+                    if (oldSource != null) source.copyAttributes(oldSource)
                     module.add(source)
                 }
             } catch (e: Throwable) {
@@ -370,8 +370,8 @@ class ApkBuilder(private val context: Context) {
             val normalized = Utils.normalizeHex(value)
             if (normalized != null) {
                 val type = attr.dataType
-                if (type == DataType.COLOR || name.contains("color")) {
-                    attr.setDataAsColor(AndroidColor.parseHex(normalized))
+                if ((type != null && type.isColor) || name.contains("color")) {
+                    setXmlColor(attr, normalized)
                     return true
                 }
             }
@@ -382,13 +382,13 @@ class ApkBuilder(private val context: Context) {
                     name.contains("height") || name.contains("padding") || name.contains("margin") ||
                     name.contains("radius") || name.contains("elevation")
                 ) {
-                    attr.setDataAsRaw(DataType.DIMENSION, Utils.encodeDimension(dim.first, dim.second))
+                    attr.setTypeAndData(DataType.DIMENSION, Utils.encodeDimension(dim.first, dim.second))
                     return true
                 }
             }
             if (value == "true" || value == "false") {
                 if (attr.dataType == DataType.BOOLEAN) {
-                    attr.setDataAsBoolean(value.toBoolean())
+                    attr.setTypeAndData(DataType.BOOLEAN, if (value.toBoolean()) -1 else 0)
                     return true
                 }
             }
@@ -402,6 +402,11 @@ class ApkBuilder(private val context: Context) {
                 false
             }
         }
+    }
+
+    private fun setXmlColor(attr: ResXmlAttribute, hex: String) {
+        val argb = android.graphics.Color.parseColor(hex)
+        attr.setTypeAndData(DataType.COLOR_ARGB8, argb)
     }
 
     private fun applyFileReplacements(

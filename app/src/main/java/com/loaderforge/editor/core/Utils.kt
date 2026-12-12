@@ -1,8 +1,13 @@
 package com.loaderforge.editor.core
 
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
 import android.provider.OpenableColumns
+import android.provider.Settings
+import androidx.core.content.FileProvider
 import java.io.File
 import java.io.FileOutputStream
 import java.util.Locale
@@ -181,4 +186,89 @@ object Utils {
     }
 
     fun clampPercent(value: Float): Int = (value * 100).roundToInt().coerceIn(0, 100)
+
+    fun hasStorageAccess(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Environment.isExternalStorageManager()
+        } else {
+            true
+        }
+    }
+
+    fun openStorageAccessSettings(context: Context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION)
+            intent.data = Uri.parse("package:${context.packageName}")
+            try {
+                context.startActivity(intent)
+            } catch (_: Throwable) {
+                context.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+            }
+        }
+    }
+
+    fun openInstallPermissionSettings(context: Context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val intent = Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:${context.packageName}")
+            )
+            try {
+                context.startActivity(intent)
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    fun installApk(context: Context, file: File) {
+        if (!file.isFile) throw IllegalStateException("APK not found: ${file.absolutePath}")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            !context.packageManager.canRequestPackageInstalls()
+        ) {
+            openInstallPermissionSettings(context)
+            return
+        }
+        val uri = FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            file
+        )
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+    }
+
+    fun shareApk(context: Context, file: File) {
+        if (!file.isFile) throw IllegalStateException("APK not found: ${file.absolutePath}")
+        val uri = FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            file
+        )
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "application/vnd.android.package-archive"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(Intent.createChooser(intent, "Share APK"))
+    }
+
+    fun treeUriToPath(context: Context, uri: Uri): String? {
+        return try {
+            val docId = android.provider.DocumentsContract.getTreeDocumentId(uri)
+            val parts = docId.split(":", limit = 2)
+            val volume = parts[0]
+            val relative = parts.getOrElse(1) { "" }
+            val root = when (volume) {
+                "primary" -> Environment.getExternalStorageDirectory()
+                else -> File("/storage/$volume")
+            }
+            File(root, relative).absolutePath
+        } catch (_: Throwable) {
+            null
+        }
+    }
 }

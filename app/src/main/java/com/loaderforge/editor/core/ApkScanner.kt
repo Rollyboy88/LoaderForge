@@ -235,7 +235,7 @@ class ApkScanner(private val context: Context) {
         }
         val uri = attr.uri
         val attrId = attr.nameId
-        if (type == DataType.COLOR) {
+        if (type != null && type.isColor) {
             xmlColors.add(
                 XmlColorItem(
                     file = file,

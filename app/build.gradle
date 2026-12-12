@@ -70,7 +70,8 @@ dependencies {
     implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1'
 
     // Android APK resource editor (resources.arsc + binary XML), pure Java.
-    implementation 'io.github.reandroid:ARSCLib:1.4.0'
+    // Bundled from ARSCLib source (newer DataType API than the 1.4.0 Maven artifact).
+    implementation files('libs/ARSCLib.jar')
     // Smali assembler/disassembler for changing strings in DEX files.
     implementation 'com.android.tools.smali:smali:3.0.9'
     implementation 'com.android.tools.smali:smali-baksmali:3.0.9'
