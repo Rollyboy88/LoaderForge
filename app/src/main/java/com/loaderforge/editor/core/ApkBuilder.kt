@@ -58,6 +58,7 @@ class ApkBuilder(private val context: Context) {
         val unsigned = File(workspace, "unsigned.apk")
         val signed = File(workspace, "signed.apk")
         val warnings = ArrayList<String>()
+        var minSdk = 24
 
         onProgress(0.02f, "Opening APK")
         val module = ApkModule.loadApkFile(input)
@@ -68,6 +69,7 @@ class ApkBuilder(private val context: Context) {
                 ?: throw IllegalStateException("resources.arsc not found")
             val pkg = table.pickOne()
                 ?: throw IllegalStateException("No package found")
+            minSdk = manifest.minSdkVersion ?: 24
 
             onProgress(0.08f, "Applying app name")
             applyAppName(manifest, pkg, request.appName)
@@ -112,10 +114,14 @@ class ApkBuilder(private val context: Context) {
         }
 
         onProgress(0.86f, "Signing APK")
-        Signer(context).sign(unsigned, signed, request.signing)
+        Signer(context).sign(unsigned, signed, request.signing, minSdk)
         onProgress(0.94f, "Verifying signature")
         val verified = try {
-            ApkVerifier.Builder(signed).setMinCheckedPlatformVersion(26).build().verify().isVerified
+            ApkVerifier.Builder(signed)
+                .setMinCheckedPlatformVersion(minSdk.coerceIn(21, 36))
+                .build()
+                .verify()
+                .isVerified
         } catch (e: Throwable) {
             throw IllegalStateException("Signature verification failed: ${e.message}", e)
         }
@@ -846,18 +852,18 @@ class ApkBuilder(private val context: Context) {
             val certs: List<X509Certificate>
         )
 
-        fun sign(input: File, output: File, options: SigningOptions) {
+        fun sign(input: File, output: File, options: SigningOptions, minSdk: Int) {
             val loaded = loadKey(options)
             val config = ApkSigner.SignerConfig.Builder("CERT", loaded.key, loaded.certs)
-                .setMinSdkVersion(26)
+                .setMinSdkVersion(minSdk)
                 .build()
             ApkSigner.Builder(listOf(config))
                 .setInputApk(input)
                 .setOutputApk(output)
-                .setMinSdkVersion(26)
+                .setMinSdkVersion(minSdk)
                 .setV1SigningEnabled(true)
                 .setV2SigningEnabled(true)
-                .setV3SigningEnabled(true)
+                .setV3SigningEnabled(minSdk >= 28)
                 .setV4SigningEnabled(false)
                 .setAlignmentPreserved(true)
                 .build()
