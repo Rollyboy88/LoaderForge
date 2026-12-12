@@ -307,7 +307,7 @@ class ApkBuilder(private val context: Context) {
                                     null
                                 }
                                 if (!value.isNullOrEmpty()) {
-                                    var next = value
+                                    var next: String = value ?: ""
                                     for (r in replacements) {
                                         if (r.old.isNotEmpty() && next.contains(r.old)) {
                                             next = next.replace(r.old, r.new)
