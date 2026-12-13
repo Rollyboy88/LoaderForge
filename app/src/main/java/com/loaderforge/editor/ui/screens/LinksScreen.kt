@@ -67,6 +67,22 @@ fun LinksScreen(vm: EditorViewModel) {
                 "Blank = same package. New name = new app (fresh install, signing update nahi hoga)"
             )
             Panel {
+                val basePkg = meta.packageName
+                val pkgInput = vm.newPackageName.trim()
+                val pkgChanged = pkgInput.isNotEmpty() && pkgInput != basePkg
+                val pkgBlocked = pkgChanged && !pkgInput.startsWith("com.google.")
+                val baseBlocked = pkgInput.isEmpty() && !basePkg.startsWith("com.google.")
+                val pkgSuggestion = pkgInput.ifEmpty { basePkg }.substringAfterLast('.')
+                    .lowercase(Locale.US)
+                    .filter { it.isLetterOrDigit() || it == '_' }
+                    .let {
+                        when {
+                            it.isEmpty() -> ""
+                            it.first().isLetter() -> "com.google.$it"
+                            else -> "com.google.x$it"
+                        }
+                    }
+                val showFix = (pkgBlocked || baseBlocked) && pkgSuggestion.isNotEmpty()
                 Text(
                     "Old package",
                     style = MaterialTheme.typography.labelSmall,
@@ -88,13 +104,35 @@ fun LinksScreen(vm: EditorViewModel) {
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp)
                 )
-                if (vm.newPackageName.isNotEmpty() && vm.newPackageName != meta.packageName) {
-                    TextButton(onClick = { vm.newPackageName = "" }) {
-                        Text("Keep old package")
+                if (pkgChanged || showFix) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (showFix) {
+                            TextButton(onClick = { vm.newPackageName = pkgSuggestion }) {
+                                Text("Fix: $pkgSuggestion")
+                            }
+                        }
+                        if (pkgChanged) {
+                            TextButton(onClick = { vm.newPackageName = "" }) {
+                                Text("Keep old package")
+                            }
+                        }
                     }
                 }
+                if (pkgBlocked || baseBlocked) {
+                    Text(
+                        if (baseBlocked) {
+                            "Purana package '$basePkg' BGMI ke liye safe nahi hai. Naya com.google.* naam daalo, " +
+                                "warna game ~25s me SIGBUS crash karega — isliye build block hai."
+                        } else {
+                            "Nahi chalega! BGMI/ACE sirf com.google.* host package ke saath stable chalta hai. " +
+                                "Doosre naam par game ~25s me SIGBUS crash karta hai — isliye build block hai."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
                 Text(
-                    "Example: com.myloader.app — authorities aur DEX/assets mein purana package apne aap badal jayega.",
+                    "BGMI ke liye naam com.google. se shuru hona zaroori hai. Example: com.google.codexmaster — authorities, DEX aur assets mein purana package apne aap badal jayega.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

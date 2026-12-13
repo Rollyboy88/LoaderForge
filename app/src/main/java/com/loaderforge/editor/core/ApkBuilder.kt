@@ -518,6 +518,15 @@ class ApkBuilder(private val context: Context) {
             if (newPackage != null && !PACKAGE_REGEX.matches(newPackage)) {
                 throw IllegalArgumentException("Invalid package name: $newPackage")
             }
+            // BGMI/ACE host gate: only com.google.* host packages survive startup.
+            // Any other package name makes the game SIGBUS (status=7) ~25s after start.
+            val effectivePackage = newPackage ?: oldPackage
+            if (effectivePackage.isNotEmpty() && !effectivePackage.startsWith("com.google.")) {
+                throw IllegalArgumentException(
+                    "BGMI/ACE host gate: package name com.google.* se start hona chahiye " +
+                        "(e.g. com.google.codexmaster). Warna game SIGBUS crash karta hai."
+                )
+            }
             // A package rename also rewrites the old package text in DEX,
             // assets, string resources and native libraries.
             val effectiveReplacements = if (newPackage != null && oldPackage.isNotEmpty()) {

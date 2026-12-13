@@ -16,7 +16,7 @@ Builds are produced by GitHub Actions on every push:
 | Area | What you can change |
 | --- | --- |
 | Brand | App name (manifest label + `app_name` string), launcher logo |
-| All | Package rename (optional) + find & replace everywhere: string resources, DEX, assets, XML and native `.so` strings |
+| All | Package rename (optional) + find & replace everywhere: string resources, DEX, assets, XML and native `.so` strings. BGMI/ACE host gate: renamed packages must start with `com.google.` (e.g. `com.google.codexmaster`) — any other name makes the game SIGBUS-crash ~25s after launch |
 | Popup | Only when detected: popup title/menu texts, horizontal/vertical size, border/background/text colours, popup text style, game-screen overlay watermark & expiry colours |
 | Preview | Live View & Edit: tap/drag layout elements (including background containers), instant text/border/background colour, size/style preview, hide element, drag position and zoom per element |
 | Brand | Animations switch removes view/layout animations and hides Lottie views; background song (MP3/OGG) loops on loader screens and stops when the game launches or the app leaves foreground; optional thin GET KEY button under LOGIN that opens your Telegram channel link |

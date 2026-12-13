@@ -470,10 +470,19 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         val requestedPackage = newPackageName.trim()
-        if (requestedPackage.isNotEmpty() && requestedPackage != current.packageName &&
-            !Regex("^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+\$").matches(requestedPackage)
-        ) {
-            message = "Invalid package name (e.g. com.my.loader)"
+        if (requestedPackage.isNotEmpty() && requestedPackage != current.packageName) {
+            if (!Regex("^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+\$").matches(requestedPackage)) {
+                message = "Invalid package name (e.g. com.google.codexmaster)"
+                return
+            }
+            if (!requestedPackage.startsWith("com.google.")) {
+                message = "Package com.google.* se start hona chahiye (e.g. com.google.codexmaster) — warna BGMI ~25s me SIGBUS crash karega"
+                return
+            }
+        }
+        val effectivePackage = requestedPackage.ifEmpty { current.packageName }
+        if (effectivePackage.isNotEmpty() && !effectivePackage.startsWith("com.google.")) {
+            message = "Current package '${current.packageName}' BGMI ke liye safe nahi hai. Naya package com.google.* daalo (e.g. com.google.codexmaster)."
             return
         }
         val request = BuildRequest(
